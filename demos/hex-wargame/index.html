@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>界线 · 六角格兵棋</title>
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
   <script src="scenarios.js?v=4" defer></script>
-  <script src="rules.js?v=4" defer></script>
-  <script src="game.js?v=6" defer></script>
+  <script src="rules.js?v=5" defer></script>
+  <script src="game.js?v=7" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -31,13 +31,14 @@
             <span class="score-blue"><strong id="blue-score">0</strong> 蓝</span>
           </div>
           <label class="sr-only" for="zoom">棋盘缩放</label>
-          <select id="zoom" class="button" aria-label="棋盘缩放"><option value="fit">全图</option><option value="detail" selected>细节</option><option value="large">放大</option></select>
+          <select id="zoom" class="button" aria-label="棋盘缩放"><option value="fit">全图</option><option value="detail" selected>细节</option><option value="large">放大</option><option id="custom-zoom" value="custom" hidden>自定缩放</option></select>
         </div>
       </header>
       <p class="mission" id="mission"></p>
       <div class="supply-toolbar"><button id="supply-toggle" class="button" type="button" aria-pressed="false">显示补给线</button><span id="supply-summary"></span></div>
       <div class="map-area" id="map-area" tabindex="0" aria-label="可滚动的六角棋盘"><div id="board" class="board"></div></div>
       <footer class="map-footer">
+        <span class="mouse-map-hint">鼠标拖动平移 · 滚轮缩放</span>
         <span><i class="legend-objective">◆</i> 目标</span>
         <span id="exit-legend"><i class="exit-mark">⇤</i> 突破口</span>
         <span><i class="terrain-icon forest-icon" aria-hidden="true">♠</i> 森林</span>
@@ -45,7 +46,7 @@
         <span><i class="legend-river"></i> 河流</span>
         <span><i class="legend-bridge"></i> 桥梁</span>
         <span><i class="legend-road"></i> 道路</span>
-        <span><i class="legend-depot" aria-hidden="true">✚</i> 补给点</span>
+        <span><i class="legend-depot" aria-hidden="true"></i> 补给点边框</span>
         <span><i class="legend-reduced" aria-hidden="true"></i> 减员</span>
         <span><i class="legend-shortage" aria-hidden="true">2</i> 断供回合</span>
         <span><i class="legend-ridge"></i> 峭壁</span>
@@ -71,8 +72,8 @@
       <details class="help">
         <summary>规则速览</summary>
         <ul>
-          <li>算子顶部粗体是师级番号，其下细体是下级番号和兵种。编制符号为 II 营、III 团、X 旅、XX 师、XXX 军。</li>
-          <li>算子下方从左到右是攻、防、移。每方先移动，再战斗。平地、森林、山地分别耗 1、2、3 点，过河额外耗 1 点，桥梁免除过河移动费用。进入敌方控制区须停下，从区内起步时第一步须离开。</li>
+          <li>算子顶部粗体是师级番号，细体数字是下级番号。编制符号在兵牌图标上方：II 营、III 团、X 旅、XX 师、XXX 军。兵种在图标下方单列。</li>
+          <li>算子下方从左到右是攻、防、移。移动阶段右下角显示剩余移动力，可以分段使用。平地、森林、山地分别耗 1、2、3 点，过河额外耗 1 点，桥梁免除额外过河费用。进入敌方控制区后，本回合不能再移动。从区内起步时第一步须离开。</li>
           <li>战斗阶段可以合击一枚相邻敌方算子。每枚算子最多参战一次。本回合未移动的正常算子可以原地挖壕，挖壕会消耗本回合的进攻机会。壕内防御翻倍，攻击减半取整，离格时失去堑壕。</li>
           <li>森林防御 +1，山地和堑壕使防御翻倍。所有参战算子都跨河时，守方也获得翻倍防御。防御修正取最高项。桥梁依然按跨河结算战斗。</li>
           <li>撤退不能进入敌方控制区，无完整退路则移除。曲河阵线允许撤退穿过友军，只有退足后全部合法落点都被友军占据时，才可加退一格。守方撤退后混乱，下一己方回合不能移动、攻击或挖壕，回合结束恢复。</li>

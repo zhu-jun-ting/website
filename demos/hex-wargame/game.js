@@ -5,6 +5,8 @@
   const { names, terrain, types } = rules;
   const $ = id => document.getElementById(id);
   const board = $('board');
+  const mapArea = $('map-area');
+  const zoomControl = $('zoom');
   const controls = $('controls');
   const combatPopover = $('combat-popover');
   const popoverBody = $('popover-body');
@@ -82,12 +84,24 @@
   }
 
   function applyZoom() {
-    const zoom = $('zoom').value;
+    const zoom = zoomControl.value;
     const large = game.scenarioId === 'crossing';
     board.dataset.zoom = zoom;
+    board.style.removeProperty('width');
     board.style.setProperty('--detail-width', large ? '1010px' : '530px');
     board.style.setProperty('--zoom-width', large ? '1330px' : '745px');
     board.style.setProperty('--max-width', large ? '1150px' : '720px');
+  }
+
+  function zoomAround(clientX, clientY, changeZoom) {
+    const before = board.getBoundingClientRect();
+    const boardX = (clientX - before.left) / before.width;
+    const boardY = (clientY - before.top) / before.height;
+    changeZoom();
+    const after = board.getBoundingClientRect();
+    mapArea.scrollLeft += after.left + after.width * boardX - clientX;
+    mapArea.scrollTop += after.top + after.height * boardY - clientY;
+    placeCombatPreview();
   }
 
   function resetSelection() {
@@ -111,18 +125,22 @@
   }
 
   function unitDesignation(unit) {
-    const division = unit.division ? `<strong>第${unit.division}师 <span class="echelon">${echelon.师}</span></strong>` : '';
-    const subdivision = unit.size === '师' ? '' : `<span class="unit-number">${unit.number} <span class="echelon">${echelon[unit.size]}</span></span>`;
-    return `<span class="unit-designation">${division}
-      <span class="unit-subdivision">${subdivision}<span>${types[unit.type].name}</span></span></span>`;
+    const division = unit.division ? `<strong>第${unit.division}师</strong>` : '';
+    const subdivision = unit.size === '师' ? '' : `<span class="unit-number">${unit.number}</span>`;
+    return `<span class="unit-designation">${division}${subdivision}</span>`;
   }
 
   function counter(unit, supplied) {
     const active = attackIds.includes(unit.id) || (game.pending?.advance && game.pending.participants.includes(unit.id));
+    const movement = game.phase === 'move' && game.turn === unit.side ? unit.remainingMovement : unit.movement;
     return `<span class="counter ${unit.side}${unit.disrupted ? ' disrupted' : ''}${unit.steps === 1 ? ' reduced' : ''}${active ? ' active' : ''}">
       ${unitDesignation(unit)}
-      <img class="unit-icon" src="symbols/${unit.type}.svg" alt="" draggable="false">
-      <span class="statline"><b>${rules.attackValue(unit)}</b><b>${rules.defenseValue(unit)}</b><b>${unit.movement}</b></span>
+      <span class="unit-emblem">
+        <span class="echelon">${echelon[unit.size]}</span>
+        <img class="unit-icon" src="symbols/${unit.type}.svg" alt="" draggable="false">
+      </span>
+      <span class="unit-branch">${types[unit.type].name}</span>
+      <span class="statline"><b>${rules.attackValue(unit)}</b><b>${rules.defenseValue(unit)}</b><b>${movement}</b></span>
       <span class="status-stack">${statusMarkup(unit)}</span>
       ${supplied ? '' : `<span class="shortage-badge" title="断供 ${unit.outOfSupplyTurns} 回合">${unit.outOfSupplyTurns}</span>`}
     </span>`;
@@ -141,18 +159,21 @@
       const move = reachable.has(cell.id);
       const retreat = retreatAction?.paths.has(cell.id);
       const route = reachable.get(cell.id);
+      const depotActive = cell.depot && supply[cell.depot].depots.includes(cell.id);
       hex.className = ['hex', (cell.col + 2 * cell.row) % 3 === 0 && 'alt', zone.has(cell.id) && 'zoned',
         cell.kind, cell.objective && 'objective', cell.exit && 'exit', move && 'move-option', retreat && 'retreat-option',
+        cell.depot && `depot depot-${cell.depot}`, cell.depot && !depotActive && 'depot-cut',
         showSupply && activeSupply.supplied.has(cell.id) && 'supplied',
         unit && unit.id === targetId && 'target', unit && (unit.id === selected || unit === retreatAction?.unit) && 'selected',
         game.pending?.advance && !retreatAction && cell.id === game.pending.targetCell && 'advance-cell',
       ].filter(Boolean).join(' ');
       const supplied = unit && supply[unit.side].supplied.has(cell.id);
       const description = [cell.id, terrain[cell.kind].name, cell.objective, cell.exit && '西侧突破口',
-        cell.depot && `${names[cell.depot]}补给点${supply[cell.depot].depots.includes(cell.id) ? '' : '（受阻）'}`,
+        cell.depot && `${names[cell.depot]}补给点${depotActive ? '' : '（受阻）'}`,
         unit && rules.unitName(unit), unit?.division && unit.size !== '师' && `隶属第${unit.division}师`,
         ...(unit ? unitStatuses(unit).map(([, label]) => label) : []),
         unit && (unit.steps === 1 ? '减员' : '满员'), unit && (supplied ? '有补给' : `断供 ${unit.outOfSupplyTurns} 回合`),
+        game.phase === 'move' && unit?.side === game.turn && `剩余 ${unit.remainingMovement} 点移动力`,
         move && `可移动 (${route.cost} 点)`, retreat && '可撤退',
       ].filter(Boolean).join('，');
       hex.setAttribute('aria-label', description);
@@ -164,8 +185,7 @@
       hex.innerHTML = `<span class="coord" aria-hidden="true">${cell.id}</span>
         <span class="hex-features${unit ? ' occupied' : ''}" aria-hidden="true">${features}</span>
         ${move || retreat ? `<span class="path-dot" aria-hidden="true">${route?.cost ?? ''}</span>` : ''}`;
-      const depot = cell.depot && `<span class="depot-marker ${cell.depot}${supply[cell.depot].depots.includes(cell.id) ? '' : ' depot-cut'}">✚</span>`;
-      hex.nextElementSibling.innerHTML = `${depot || ''}${unit ? counter(unit, supplied) : ''}`;
+      hex.nextElementSibling.innerHTML = unit ? counter(unit, supplied) : '';
     }
   }
 
@@ -174,7 +194,8 @@
     return `<div class="unit-details"><strong>${rules.unitName(unit)} · ${unit.position}</strong>
       <span class="detail-status">${statusMarkup(unit)}</span>
       ${unit.division && unit.size !== '师' ? `<p class="detail-values">隶属第${unit.division}师</p>` : ''}
-      <p class="detail-values">攻击 <strong>${rules.attackValue(unit)}</strong>　防御 <strong>${rules.defenseValue(unit)}</strong>　移动 <strong>${unit.movement}</strong></p>
+      <p class="detail-values">攻击 <strong>${rules.attackValue(unit)}</strong>　防御 <strong>${rules.defenseValue(unit)}</strong>　
+        ${game.phase === 'move' && unit.side === game.turn ? `剩余移动 <strong>${unit.remainingMovement} / ${unit.movement}</strong>` : `移动 <strong>${unit.movement}</strong>`}</p>
       <p class="detail-values">${unit.steps === 2 ? '满员' : '减员'} · ${supplied ? '有补给' : `断供 ${unit.outOfSupplyTurns} 回合`}</p></div>`;
   }
 
@@ -328,7 +349,8 @@
       markup = `${battleResult()}<div class="attack-list">${options}</div><button id="skip-advance" class="button wide" type="button">跳过推进</button>`;
     } else if (game.phase === 'move') {
       title = '移动算子';
-      hint = unit ? '点亮起的格子移动，圆点数字是花费的移动力。' : '点己方算子，查看它能移动到哪里。';
+      hint = !unit ? '点己方算子，查看它能移动到哪里。' : unit.disrupted ? '混乱单位本回合无法移动。' :
+        unit.remainingMovement ? '可分段移动，圆点数字是这一步的花费。' : '该算子本回合无法继续移动。';
       if (unit) markup = unitDetails(unit);
     } else if (target) {
       title = '战斗阶段';
@@ -444,12 +466,11 @@
     game = rules.newGame($('scenario').value);
     resultCell = null;
     resetSelection();
-    $('zoom').value = game.scenarioId === 'crossing' || window.matchMedia('(max-width: 550px)').matches ? 'detail' : 'fit';
+    zoomControl.value = game.scenarioId === 'crossing' || window.matchMedia('(max-width: 550px)').matches ? 'detail' : 'fit';
     buildBoard();
     render();
-    const map = $('map-area');
-    map.scrollLeft = Math.max(0, (map.scrollWidth - map.clientWidth) / 2);
-    map.scrollTop = Math.max(0, (map.scrollHeight - map.clientHeight) / 2);
+    mapArea.scrollLeft = Math.max(0, (mapArea.scrollWidth - mapArea.clientWidth) / 2);
+    mapArea.scrollTop = Math.max(0, (mapArea.scrollHeight - mapArea.clientHeight) / 2);
   }
 
   $('restart').addEventListener('click', startScenario);
@@ -460,14 +481,77 @@
     event.currentTarget.textContent = showSupply ? '隐藏补给线' : '显示补给线';
     render();
   });
-  $('zoom').addEventListener('change', () => {
-    const map = $('map-area');
-    const center = (map.scrollLeft + map.clientWidth / 2) / map.scrollWidth;
-    const middle = (map.scrollTop + map.clientHeight / 2) / map.scrollHeight;
-    applyZoom();
-    map.scrollLeft = map.scrollWidth * center - map.clientWidth / 2;
-    map.scrollTop = map.scrollHeight * middle - map.clientHeight / 2;
+  zoomControl.addEventListener('change', () => {
+    if (zoomControl.value === 'custom') return;
+    const rect = mapArea.getBoundingClientRect();
+    zoomAround(rect.left + mapArea.clientWidth / 2, rect.top + mapArea.clientHeight / 2, applyZoom);
   });
+
+  let pan = null;
+  let suppressClick = false;
+
+  mapArea.addEventListener('pointerdown', event => {
+    suppressClick = false;
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (!board.contains(event.target)) return;
+    pan = { id: event.pointerId, x: event.clientX, y: event.clientY,
+      left: mapArea.scrollLeft, top: mapArea.scrollTop, started: false };
+  });
+
+  window.addEventListener('pointermove', event => {
+    if (pan?.id !== event.pointerId) return;
+    if (!(event.buttons & 1)) {
+      endPan(event);
+      return;
+    }
+    const x = event.clientX - pan.x;
+    const y = event.clientY - pan.y;
+    if (!pan.started) {
+      if (Math.hypot(x, y) < 5) return;
+      pan.started = true;
+      mapArea.setPointerCapture(event.pointerId);
+      mapArea.classList.add('panning');
+    }
+    event.preventDefault();
+    mapArea.scrollLeft = pan.left - x;
+    mapArea.scrollTop = pan.top - y;
+  });
+
+  function endPan(event) {
+    if (pan?.id !== event.pointerId) return;
+    suppressClick = pan.started;
+    pan = null;
+    mapArea.classList.remove('panning');
+  }
+
+  window.addEventListener('pointerup', endPan, true);
+  window.addEventListener('pointercancel', endPan, true);
+  mapArea.addEventListener('lostpointercapture', endPan);
+  mapArea.addEventListener('click', event => {
+    if (!suppressClick || !event.detail) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+
+  mapArea.addEventListener('wheel', event => {
+    if (!event.deltaY || event.ctrlKey || event.metaKey || event.shiftKey || pan?.started) return;
+    event.preventDefault();
+    const current = board.getBoundingClientRect().width;
+    const padding = getComputedStyle(mapArea);
+    const usable = mapArea.clientWidth - parseFloat(padding.paddingLeft) - parseFloat(padding.paddingRight);
+    const minimum = Math.min(usable, parseFloat(getComputedStyle(board).getPropertyValue('--max-width')));
+    const maximum = game.scenarioId === 'crossing' ? 2200 : 1400;
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? mapArea.clientHeight : 1);
+    const width = Math.min(maximum, Math.max(minimum, current * Math.exp(-pixels * .0018)));
+    if (Math.abs(width - current) < .5) return;
+    zoomAround(event.clientX, event.clientY, () => {
+      board.dataset.zoom = 'custom';
+      board.style.width = `${width}px`;
+      $('custom-zoom').textContent = `缩放 ${Math.round(width / minimum * 100)}%`;
+      zoomControl.value = 'custom';
+    });
+  }, { passive: false });
 
   startScenario();
 })();

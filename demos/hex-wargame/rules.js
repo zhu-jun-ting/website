@@ -27,11 +27,11 @@
       scenarioId, scenario, turn: 'red', round: 1, phase: 'move', scores: { red: 0, blue: 0 },
       winner: null, pending: null, lastBattle: null, log: ['第 1 轮 · 红方移动阶段'],
       destroyed: [],
-      units: scenario.setup.map(([side, type, position, number, size, attack, defense, movement]) => ({
+      units: scenario.setup.map(([side, type, position, number, size, attack, defense, movement = types[type].movement]) => ({
         id: `${side}-${type}-${number}`, side, type, position, number, size,
         division: size === '师' ? number : divisions[side][type],
         attack: attack ?? types[type].attack, defense: defense ?? types[type].defense,
-        movement: movement ?? types[type].movement, moved: false, acted: false,
+        movement, remainingMovement: movement, moved: false, acted: false,
         entrenched: false, disrupted: false, defended: false, steps: 2, outOfSupplyTurns: 0,
       })),
     };
@@ -131,7 +131,7 @@
       const die = roll();
       if (die === 1) {
         game.destroyed = game.destroyed.filter(other => other !== unit);
-        Object.assign(unit, { position: destination, steps: 1, outOfSupplyTurns: 0,
+        Object.assign(unit, { position: destination, steps: 1, outOfSupplyTurns: 0, remainingMovement: unit.movement,
           moved: false, acted: false, disrupted: false, entrenched: false, defended: false });
         game.units.push(unit);
       }
@@ -141,7 +141,7 @@
 
   function reach(game, unit) {
     if (!unit || game.phase !== 'move' || game.pending || game.winner ||
-      unit.side !== game.turn || unit.moved || unit.disrupted) return new Map();
+      unit.side !== game.turn || unit.remainingMovement <= 0 || unit.disrupted) return new Map();
     const zone = enemyZone(game, unit.side);
     const paths = new Map();
     const queue = [{ path: [unit.position], cost: 0 }];
@@ -152,11 +152,11 @@
       const start = current.cost === 0;
       if (!start && paths.has(end)) continue;
       if (!start) paths.set(end, current);
-      if (current.cost >= unit.movement || (!start && zone.has(end))) continue;
+      if (current.cost >= unit.remainingMovement || (!start && zone.has(end))) continue;
       for (const id of neighbors(game, end)) {
         if (!isOpen(game, id) || paths.has(id) || (start && zone.has(end) && zone.has(id))) continue;
         const cost = current.cost + entryCost(game, end, id);
-        if (cost <= unit.movement) queue.push({ path: [...current.path, id], cost });
+        if (cost <= unit.remainingMovement) queue.push({ path: [...current.path, id], cost });
       }
     }
     return paths;
@@ -173,7 +173,9 @@
     if (!route) return false;
     relocate(unit, destination);
     unit.moved = true;
-    game.log.push(`${unitName(unit)}移动 (${route.cost} 点) · ${route.path.join(' → ')}`);
+    const stopped = enemyZone(game, unit.side).has(destination);
+    unit.remainingMovement = stopped ? 0 : unit.remainingMovement - route.cost;
+    game.log.push(`${unitName(unit)}移动 (${route.cost} 点) · ${route.path.join(' → ')} · ${stopped ? '进入敌方控制区，停止移动' : `剩余 ${unit.remainingMovement} 点`}`);
     if (unit.side === 'blue' && game.scenario.exits.includes(destination)) finish(game, 'blue', '抵达西侧突破口');
     return true;
   }
@@ -383,6 +385,7 @@
     for (const unit of game.units.filter(unit => unit.side === game.turn)) {
       if (unit.disrupted) game.log.push(`${unitName(unit)}结束混乱`);
       unit.disrupted = unit.acted = unit.moved = false;
+      unit.remainingMovement = unit.movement;
     }
     if (game.turn === 'blue' && game.round === game.scenario.rounds) {
       if (game.scenarioId === 'crossing') {
