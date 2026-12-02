@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>界线 · 六角格兵棋</title>
+  <link rel="stylesheet" href="style.css?v=2">
+  <script src="scenarios.js?v=2" defer></script>
+  <script src="rules.js?v=2" defer></script>
+  <script src="game.js?v=2" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">⬡</span><h1>界线<span>六角格兵棋</span></h1></div>
+    <div class="top-actions">
+      <label class="sr-only" for="scenario">选择剧本</label>
+      <select id="scenario" class="button" aria-label="选择剧本">
+        <option value="crossing">曲河阵线 · 17×11</option>
+        <option value="skirmish">中央争夺 · 9×7</option>
+      </select>
+      <button id="restart" class="button quiet" type="button">重新开局</button>
+    </div>
+  </header>
+  <main class="layout">
+    <section class="map-panel" aria-label="棋盘">
+      <header class="map-header">
+        <div><span class="round" id="round"></span><h2 id="turn" aria-live="polite"></h2></div>
+        <div class="map-actions">
+          <div id="score" class="score" aria-label="局势">
+            <span class="score-red">红 <strong id="red-score">0</strong></span>
+            <span class="score-blue"><strong id="blue-score">0</strong> 蓝</span>
+          </div>
+          <label class="sr-only" for="zoom">棋盘缩放</label>
+          <select id="zoom" class="button" aria-label="棋盘缩放"><option value="fit">全图</option><option value="detail" selected>细节</option><option value="large">放大</option></select>
+        </div>
+      </header>
+      <p class="mission" id="mission"></p>
+      <div class="map-area" id="map-area" tabindex="0" aria-label="可滚动的六角棋盘"><div id="board" class="board"></div></div>
+      <footer class="map-footer">
+        <span><i class="legend-objective">◆</i> 目标</span>
+        <span id="exit-legend"><i class="exit-mark">⇤</i> 突破口</span>
+        <span><i class="terrain-icon forest-icon" aria-hidden="true">♠</i> 森林</span>
+        <span><i class="terrain-icon mountain-icon" aria-hidden="true">▲</i> 山地</span>
+        <span><i class="legend-river"></i> 河流</span>
+        <span><i class="legend-bridge"></i> 桥梁</span>
+        <span><i class="legend-ridge"></i> 峭壁</span>
+        <span><i class="legend-zone"></i> 敌方控制区</span>
+        <span><i class="status-symbol" aria-hidden="true">▰</i> 堑壕</span>
+        <span><i class="status-symbol" aria-hidden="true">ϟ</i> 混乱</span>
+        <span><i class="status-symbol" aria-hidden="true">➜</i> 已移动</span>
+        <span><i class="status-symbol" aria-hidden="true">✓</i> 已行动</span>
+        <span id="defended-legend"><i class="status-symbol" aria-hidden="true">⊘</i> 已被攻击</span>
+      </footer>
+    </section>
+    <aside class="sideline" aria-label="行动和战报">
+      <section class="action-panel" aria-labelledby="action-title">
+        <div class="phase-track" id="phase-track"></div>
+        <h2 id="action-title"></h2>
+        <p id="action-hint" class="hint" aria-live="polite"></p>
+        <div id="controls"></div>
+        <button id="next" class="button next-button" type="button"></button>
+      </section>
+      <section class="log-panel" aria-label="战报">
+        <h2>战报</h2><ol id="log" aria-live="polite"></ol>
+      </section>
+      <details class="help">
+        <summary>规则速览</summary>
+        <ul>
+          <li>算子下方从左到右是攻、防、移。每方先移动，再战斗。平地、森林、山地分别耗 1、2、3 点，过河额外耗 1 点，桥梁免除过河移动费用。进入敌方控制区须停下，从区内起步时第一步须离开。</li>
+          <li>战斗阶段可以合击一枚相邻敌方算子。每枚算子最多参战一次。本回合未移动的正常算子可以原地挖壕，挖壕会消耗本回合的进攻机会。壕内防御翻倍，攻击减半取整，离格时失去堑壕。</li>
+          <li>森林防御 +1，山地和堑壕使防御翻倍。所有参战算子都跨河时，守方也获得翻倍防御。防御修正取最高项。桥梁依然按跨河结算战斗。</li>
+          <li>撤退不能进入敌方控制区，无完整退路则移除。曲河阵线允许撤退穿过友军，只有退足后全部合法落点都被友军占据时，才可加退一格。守方撤退后混乱，下一己方回合不能移动、攻击或挖壕，回合结束恢复。</li>
+          <li>曲河阵线中，同一守方算子每个战斗阶段最多被攻击一次。第四轮结束时，红方占据任一目标即胜；蓝方可提前抵达西侧任一突破口。中央争夺按回合开始时占据 E4 计分，先到 3 分，或第六轮结束时分高者获胜。</li>
+        </ul>
+      </details>
+    </aside>
+  </main>
+  <noscript>请启用 JavaScript 后试玩。</noscript>
+</body>
+</html>
