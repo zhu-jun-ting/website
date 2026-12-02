@@ -2,7 +2,7 @@
   'use strict';
 
   const rules = window.HexRules;
-  const { names, terrain, types, effects } = rules;
+  const { names, terrain, types } = rules;
   const $ = id => document.getElementById(id);
   const board = $('board');
   const controls = $('controls');
@@ -12,13 +12,18 @@
   let selected = null;
   let targetId = null;
   let attackIds = [];
+  let showSupply = false;
+  let rolling = null;
+  let resultCell = null;
+  const echelon = { 团: 'REGT', 旅: 'BDE', 师: 'DIV' };
 
   const statusIcons = { entrenched: ['▰', '堑壕'], disrupted: ['ϟ', '混乱'], acted: ['✓', '已行动'],
     moved: ['➜', '已移动'], defended: ['⊘', '已被攻击'] };
   const hexButtons = new Map();
+  const roadMarks = new Map();
 
   function buildBoard() {
-    const { cells, rivers, width, height } = game.scenario;
+    const { cells, rivers, roadEdges, width, height } = game.scenario;
     const span = (width - 1) * 0.75 + 1;
     const rows = height + 0.5;
     const physicalHeight = rows * Math.sqrt(3) / 2;
@@ -28,17 +33,38 @@
     $('map-area').dataset.scenario = game.scenarioId;
     board.replaceChildren();
     hexButtons.clear();
+    roadMarks.clear();
     const x = cell => cell.col * 0.75 + 0.5;
     const y = cell => cell.row + (cell.col % 2) * 0.5 + 0.5;
     for (const cell of cells) {
+      const slot = document.createElement('div');
+      slot.className = 'hex-slot';
+      slot.style.left = `${(x(cell) - 0.5) / span * 100}%`;
+      slot.style.top = `${(y(cell) - 0.5) / rows * 100}%`;
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.cell = cell.id;
-      button.style.left = `${(x(cell) - 0.5) / span * 100}%`;
-      button.style.top = `${(y(cell) - 0.5) / rows * 100}%`;
-      board.append(button);
+      const markers = document.createElement('div');
+      markers.className = 'hex-markers';
+      markers.setAttribute('aria-hidden', 'true');
+      slot.append(button, markers);
+      board.append(slot);
       hexButtons.set(cell.id, button);
     }
+    const roads = document.createElement('div');
+    roads.className = 'road-layer';
+    roads.setAttribute('aria-hidden', 'true');
+    for (const [key, [a, b]] of roadEdges) {
+      const road = document.createElement('span');
+      road.className = 'road-segment';
+      const angle = Math.atan2((y(b) - y(a)) * Math.sqrt(3) / 2, x(b) - x(a));
+      road.style.left = `${(x(a) + x(b)) / (2 * span) * 100}%`;
+      road.style.top = `${(y(a) + y(b)) / (2 * rows) * 100}%`;
+      road.style.transform = `translate(-50%, -50%) rotate(${angle}rad)`;
+      roads.append(road);
+      roadMarks.set(key, road);
+    }
+    board.append(roads);
     const edges = document.createElement('div');
     edges.className = 'river-layer';
     edges.setAttribute('aria-hidden', 'true');
@@ -84,19 +110,24 @@
     return unitStatuses(unit).map(([icon, label]) => `<span class="status-symbol" role="img" aria-label="${label}" title="${label}">${icon}</span>`).join('');
   }
 
-  function counter(unit) {
+  function counter(unit, supplied) {
     const active = attackIds.includes(unit.id) || (game.pending?.advance && game.pending.participants.includes(unit.id));
-    return `<span class="counter ${unit.side}${unit.disrupted ? ' disrupted' : ''}${active ? ' active' : ''}">
-      <span class="unit-designation"><b>${unit.number}${unit.size}</b><span>${types[unit.type].name}</span></span>
+    return `<span class="counter ${unit.side}${unit.disrupted ? ' disrupted' : ''}${unit.steps === 1 ? ' reduced' : ''}${active ? ' active' : ''}">
+      <span class="unit-designation">${unit.number}${echelon[unit.size]} ${types[unit.type].abbr}</span>
       <img class="unit-icon" src="symbols/${unit.type}.svg" alt="" draggable="false">
       <span class="statline"><b>${rules.attackValue(unit)}</b><b>${rules.defenseValue(unit)}</b><b>${unit.movement}</b></span>
       <span class="status-stack">${statusMarkup(unit)}</span>
+      ${supplied ? '' : `<span class="shortage-badge" title="断供 ${unit.outOfSupplyTurns} 回合">${unit.outOfSupplyTurns}</span>`}
     </span>`;
   }
 
   function renderBoard(retreatAction) {
     const reachable = rules.reach(game, rules.unitById(game, selected));
     const zone = rules.enemyZone(game, game.turn);
+    const supply = { red: rules.supplyNetwork(game, 'red'), blue: rules.supplyNetwork(game, 'blue') };
+    const activeSupply = supply[game.turn];
+    for (const [key, road] of roadMarks) road.classList.toggle('connected', showSupply && activeSupply.edges.has(key));
+    $('supply-summary').textContent = `${names[game.turn]} · ${activeSupply.depots.length} 个可用补给点`;
     for (const cell of game.scenario.cells) {
       const hex = hexButtons.get(cell.id);
       const unit = rules.at(game, cell.id);
@@ -105,11 +136,15 @@
       const route = reachable.get(cell.id);
       hex.className = ['hex', (cell.col + 2 * cell.row) % 3 === 0 && 'alt', zone.has(cell.id) && 'zoned',
         cell.kind, cell.objective && 'objective', cell.exit && 'exit', move && 'move-option', retreat && 'retreat-option',
+        showSupply && activeSupply.supplied.has(cell.id) && 'supplied',
         unit && unit.id === targetId && 'target', unit && (unit.id === selected || unit === retreatAction?.unit) && 'selected',
         game.pending?.advance && !retreatAction && cell.id === game.pending.targetCell && 'advance-cell',
       ].filter(Boolean).join(' ');
+      const supplied = unit && supply[unit.side].supplied.has(cell.id);
       const description = [cell.id, terrain[cell.kind].name, cell.objective, cell.exit && '西侧突破口',
+        cell.depot && `${names[cell.depot]}补给点${supply[cell.depot].depots.includes(cell.id) ? '' : '（受阻）'}`,
         unit && rules.unitName(unit), ...(unit ? unitStatuses(unit).map(([, label]) => label) : []),
+        unit && (unit.steps === 1 ? '减员' : '满员'), unit && (supplied ? '有补给' : `断供 ${unit.outOfSupplyTurns} 回合`),
         move && `可移动 (${route.cost} 点)`, retreat && '可撤退',
       ].filter(Boolean).join('，');
       hex.setAttribute('aria-label', description);
@@ -119,35 +154,39 @@
         cell.objective && '<span class="objective-mark">◆</span>', cell.exit && '<span class="exit-mark">⇤</span>',
       ].filter(Boolean).join('');
       hex.innerHTML = `<span class="coord" aria-hidden="true">${cell.id}</span>
-        <span class="hex-features${unit ? ' occupied' : ''}" aria-hidden="true">${features}</span>` +
-        (unit ? counter(unit) : move || retreat ? `<span class="path-dot" aria-hidden="true">${route?.cost ?? ''}</span>` : '');
+        <span class="hex-features${unit ? ' occupied' : ''}" aria-hidden="true">${features}</span>
+        ${move || retreat ? `<span class="path-dot" aria-hidden="true">${route?.cost ?? ''}</span>` : ''}`;
+      const depot = cell.depot && `<span class="depot-marker ${cell.depot}${supply[cell.depot].depots.includes(cell.id) ? '' : ' depot-cut'}">✚</span>`;
+      hex.nextElementSibling.innerHTML = `${depot || ''}${unit ? counter(unit, supplied) : ''}`;
     }
   }
 
   function unitDetails(unit) {
+    const supplied = rules.supplyNetwork(game, unit.side).supplied.has(unit.position);
     return `<div class="unit-details"><strong>${rules.unitName(unit)} · ${unit.position}</strong>
       <span class="detail-status">${statusMarkup(unit)}</span>
-      <p class="detail-values">攻击 <strong>${rules.attackValue(unit)}</strong>　防御 <strong>${rules.defenseValue(unit)}</strong>　移动 <strong>${unit.movement}</strong></p></div>`;
+      <p class="detail-values">攻击 <strong>${rules.attackValue(unit)}</strong>　防御 <strong>${rules.defenseValue(unit)}</strong>　移动 <strong>${unit.movement}</strong></p>
+      <p class="detail-values">${unit.steps === 2 ? '满员' : '减员'} · ${supplied ? '有补给' : `断供 ${unit.outOfSupplyTurns} 回合`}</p></div>`;
   }
 
   function battleResult() {
     const battle = game.lastBattle;
     if (!battle) return '';
-    return `<div class="last-result"><strong>掷出 ${battle.die} · ${battle.result}</strong> ${effects[battle.result]}
+    return `<div class="last-result"><strong>掷出 ${battle.die} · ${battle.result}</strong> ${battle.text}
       <p class="detail-values">${battle.attack}:${battle.defense} → CRT ${battle.column}</p></div>`;
   }
 
   function attackControls(target) {
     const pool = rules.attackersFor(game, target);
     const forecast = rules.preview(game, target, attackIds);
-    const { attack, defense, columnName, attackers, results, modifiers } = forecast;
+    const { attack, defense, baseDefense, columnName, attackers, results, modifiers } = forecast;
     const contributions = attackers.map(unit => rules.attackValue(unit)).join(' + ');
     const list = pool.map(unit => `<label><input type="checkbox" id="pick-${unit.id}" data-attacker="${unit.id}"
       ${attackIds.includes(unit.id) ? 'checked' : ''}><span>${rules.designation(unit)} · ${unit.position}</span>
       <small>攻 ${rules.attackValue(unit)} ${rules.riverAt(game, unit.position, target.position) ? '<i class="legend-river" role="img" aria-label="跨河" title="跨河"></i>' : ''}${unit.entrenched ? statusMarkup(unit) : ''}</small></label>`).join('');
     const outcomes = results.map((result, index) => `<li data-result="${result}"><span class="die" aria-label="骰点 ${index + 1}">${index + 1}</span>
-      <strong>${result}</strong><span>${effects[result]}</span></li>`).join('');
-    const oddsNote = attackers.length ? `攻 ${contributions} = ${attack} · 守方防 ${target.defense} → ${defense}
+      <strong>${result}</strong><span>${rules.resultText(result, index + 1)}</span></li>`).join('');
+    const oddsNote = attackers.length ? `攻 ${contributions} = ${attack} · 守方防 ${baseDefense} → ${defense}
       ${modifiers.length ? `（${modifiers.join('、')}${modifiers.length > 1 ? '，取最高防御' : ''}）` : ''}
       ${columnName ? '' : '。低于 1:2，无法进攻。'}` : '至少选择一枚参战算子。';
     return `<div class="popover-header"><p class="action-target">${target.position} · ${rules.unitName(target)} <span class="detail-status">${statusMarkup(target)}</span></p>
@@ -163,10 +202,51 @@
       <button id="roll" class="button primary wide" type="button" ${columnName ? '' : 'disabled'}>掷骰并结算</button>`;
   }
 
+  const pips = [[], [4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
+
+  function diceFace(die) {
+    return Array.from({ length: 9 }, (_, index) => `<i${pips[die].includes(index) ? ' class="pip"' : ''}></i>`).join('');
+  }
+
+  function diceMarkup(die, animate) {
+    const battle = game.lastBattle;
+    const pending = game.pending;
+    const message = pending?.retreatIds.length ? '点金色格完成撤退' : pending?.advance ? '可选择一枚参战算子推进' : '';
+    return `<div class="dice-result">
+      <div id="dice-face" class="dice-face${animate ? ' rolling' : ''}" aria-hidden="true">${diceFace(die)}</div>
+      <div class="dice-copy" ${animate ? '' : 'role="status"'}>
+        ${animate ? '<strong>正在掷骰…</strong>' : `<strong>掷出 <em>${die}</em> · ${battle.result}</strong><span>${battle.text}</span>${message ? `<small>${message}</small>` : ''}`}
+      </div>
+      ${animate ? '' : '<button id="close-preview" class="popover-close" type="button" aria-label="关闭战斗结果">×</button>'}
+    </div>`;
+  }
+
+  function startRoll() {
+    const target = rules.unitById(game, targetId);
+    if (rolling || !target || !rules.preview(game, target, attackIds).columnName) return;
+    const roll = { die: rules.rollD6(), target: target.id, cell: target.position, participants: [...attackIds] };
+    rolling = roll;
+    render();
+    const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timer = animate ? window.setInterval(() => {
+      const face = $('dice-face');
+      if (face) face.innerHTML = diceFace(rules.rollD6());
+    }, 92) : null;
+    window.setTimeout(() => {
+      if (timer !== null) window.clearInterval(timer);
+      if (rolling !== roll) return;
+      rolling = null;
+      if (rules.rollBattle(game, roll.target, roll.participants, roll.die)) resultCell = roll.cell;
+      resetSelection();
+      render();
+    }, animate ? 790 : 160);
+  }
+
   function placeCombatPreview() {
     if (combatPopover.hidden) return;
     const target = rules.unitById(game, targetId);
-    const marker = target && hexButtons.get(target.position)?.querySelector('.counter');
+    const hitCell = hexButtons.get(rolling?.cell || resultCell || target?.position);
+    const marker = hitCell?.nextElementSibling.querySelector('.counter') || hitCell;
     if (!marker) return;
     const box = marker.getBoundingClientRect();
     const view = $('map-area').getBoundingClientRect();
@@ -197,13 +277,15 @@
 
   function renderCombatPreview() {
     const target = rules.unitById(game, targetId);
-    if (!target || game.pending || game.winner) {
+    const showResult = Boolean(resultCell && game.lastBattle);
+    if (!rolling && !showResult && (!target || game.pending || game.winner)) {
       combatPopover.hidden = true;
       return;
     }
     const focusedId = combatPopover.contains(document.activeElement) ? document.activeElement.id : null;
     const scroll = popoverBody.scrollTop;
-    popoverBody.innerHTML = attackControls(target);
+    combatPopover.classList.toggle('dice-popover', Boolean(rolling || showResult));
+    popoverBody.innerHTML = rolling ? diceMarkup(1, true) : showResult ? diceMarkup(game.lastBattle.die, false) : attackControls(target);
     combatPopover.hidden = false;
     popoverBody.scrollTop = scroll;
     placeCombatPreview();
@@ -255,7 +337,7 @@
     controls.innerHTML = markup;
     if (focusedId) $(focusedId)?.focus({ preventScroll: true });
     next.hidden = Boolean(game.winner);
-    next.disabled = Boolean(game.pending);
+    next.disabled = Boolean(game.pending || rolling);
     next.textContent = game.phase === 'move' ? '进入战斗阶段 →' : '结束回合 →';
   }
 
@@ -268,6 +350,7 @@
     $('score').setAttribute('aria-label', large ? '存活算子' : '比分');
     $('red-score').textContent = large ? game.units.filter(unit => unit.side === 'red').length : game.scores.red;
     $('blue-score').textContent = large ? game.units.filter(unit => unit.side === 'blue').length : game.scores.blue;
+    $('restart').disabled = $('scenario').disabled = $('supply-toggle').disabled = Boolean(rolling);
     $('mission').textContent = large ? '红方在第四轮结束时占据 L5 石桥镇或 M8 白岭高地。蓝方守住两处，或从 A5–A7 突破。' :
       '占住 E4，在己方回合开始时得分。先到 3 分获胜。';
     $('phase-track').innerHTML = `<span ${game.phase === 'move' ? 'aria-current="step"' : ''}>移动</span><b aria-hidden="true">→</b>
@@ -284,7 +367,7 @@
 
   board.addEventListener('click', event => {
     const button = event.target.closest('button[data-cell]');
-    if (!button || game.winner) return;
+    if (!button || game.winner || rolling) return;
     const id = button.dataset.cell;
     const unit = rules.at(game, id);
     if (game.pending) {
@@ -302,6 +385,7 @@
         attackIds = rules.attackersFor(game, unit).map(attacker => attacker.id);
       }
     }
+    resultCell = null;
     render();
   });
 
@@ -313,21 +397,21 @@
 
   function controlClick(event) {
     const button = event.target.closest('button');
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || rolling) return;
     const target = rules.unitById(game, targetId);
     if (button.id === 'close-preview') {
+      resultCell = null;
       resetSelection();
       render();
       if (target) hexButtons.get(target.position)?.focus({ preventScroll: true });
       return;
     }
     if (button.id === 'dig') rules.dig(game, selected);
-    else if (button.id === 'roll') {
-      if (!rules.rollBattle(game, targetId, attackIds, 1 + Math.floor(Math.random() * 6))) return;
-      resetSelection();
-    } else if (button.id === 'skip-advance') rules.advance(game);
+    else if (button.id === 'roll') return startRoll();
+    else if (button.id === 'skip-advance') rules.advance(game);
     else if (button.dataset.advance) rules.advance(game, button.dataset.advance);
     else return;
+    resultCell = null;
     render();
   }
 
@@ -340,15 +424,18 @@
   });
 
   $('next').addEventListener('click', () => {
+    if (rolling) return;
     if (!rules.nextPhase(game)) return;
+    resultCell = null;
     resetSelection();
     render();
   });
 
   function startScenario() {
     game = rules.newGame($('scenario').value);
+    resultCell = null;
     resetSelection();
-    $('zoom').value = game.scenarioId === 'crossing' ? 'detail' : 'fit';
+    $('zoom').value = game.scenarioId === 'crossing' || window.matchMedia('(max-width: 550px)').matches ? 'detail' : 'fit';
     buildBoard();
     render();
     const map = $('map-area');
@@ -358,6 +445,12 @@
 
   $('restart').addEventListener('click', startScenario);
   $('scenario').addEventListener('change', startScenario);
+  $('supply-toggle').addEventListener('click', event => {
+    showSupply = !showSupply;
+    event.currentTarget.setAttribute('aria-pressed', String(showSupply));
+    event.currentTarget.textContent = showSupply ? '隐藏补给线' : '显示补给线';
+    render();
+  });
   $('zoom').addEventListener('change', () => {
     const map = $('map-area');
     const center = (map.scrollLeft + map.clientWidth / 2) / map.scrollWidth;

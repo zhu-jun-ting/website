@@ -6,7 +6,7 @@
   const effects = {
     AE: '攻方全灭', AR: '攻方各退 1 格', DR1: '守方退 1 格并混乱',
     DR2: '守方退 2 格并混乱', DR3: '守方退 3 格并混乱',
-    DR4: '守方退 4 格并混乱', DE: '守方消灭',
+    DR4: '守方退 4 格并混乱', DE: '守方消灭', EX: '双方各损 1 阶',
   };
   const names = { red: '红方', blue: '蓝方' };
   const neighbors = (game, id) => game.scenario.adjacent.get(id) || [];
@@ -16,21 +16,26 @@
   const unitById = (game, id) => game.units.find(unit => unit.id === id);
   const designation = unit => `第${unit.number}${types[unit.type].name}${unit.size}`;
   const unitName = unit => `${names[unit.side]}${designation(unit)}`;
-  const attackValue = unit => unit.entrenched ? Math.floor(unit.attack / 2) : unit.attack;
-  const defenseValue = unit => unit.defense * (unit.entrenched ? 2 : 1);
+  const rollD6 = () => 1 + Math.floor(Math.random() * 6);
+  const strength = (unit, rating) => unit.steps === 1 ? Math.max(1, Math.floor(unit[rating] * 2 / 3)) : unit[rating];
+  const attackValue = unit => unit.entrenched ? Math.floor(strength(unit, 'attack') / 2) : strength(unit, 'attack');
+  const defenseValue = unit => strength(unit, 'defense') * (unit.entrenched ? 2 : 1);
 
   function newGame(scenarioId = 'crossing') {
     const scenario = scenarios[scenarioId];
-    return {
+    const game = {
       scenarioId, scenario, turn: 'red', round: 1, phase: 'move', scores: { red: 0, blue: 0 },
       winner: null, pending: null, lastBattle: null, log: ['第 1 轮 · 红方移动阶段'],
+      destroyed: [],
       units: scenario.setup.map(([side, type, position, number, size, attack, defense, movement]) => ({
         id: `${side}-${type}-${number}`, side, type, position, number, size,
         attack: attack ?? types[type].attack, defense: defense ?? types[type].defense,
         movement: movement ?? types[type].movement, moved: false, acted: false,
-        entrenched: false, disrupted: false, defended: false,
+        entrenched: false, disrupted: false, defended: false, steps: 2, outOfSupplyTurns: 0,
       })),
     };
+    checkTurnSupply(game);
+    return game;
   }
 
   function enemyZone(game, side) {
@@ -53,6 +58,84 @@
   function entryCost(game, from, to) {
     const river = riverAt(game, from, to);
     return terrain[game.scenario.cellMap.get(to).kind].cost + (river && !river.bridge ? 1 : 0);
+  }
+
+  function supplyNetwork(game, side) {
+    const zone = enemyZone(game, side);
+    const enemies = new Set(game.units.filter(unit => unit.side !== side).map(unit => unit.position));
+    const usable = id => passable(game, id) && !zone.has(id) && !enemies.has(id) && game.scenario.depots[id] !== opponent(side);
+    const canTrace = (from, to) => {
+      const river = riverAt(game, from, to);
+      return usable(to) && (!river || river.bridge);
+    };
+    const depots = game.scenario.cells.filter(cell => cell.depot === side && usable(cell.id)).map(cell => cell.id);
+    const road = new Set(depots);
+    const edges = new Set();
+    for (const from of road) {
+      for (const to of neighbors(game, from)) {
+        const edge = edgeKey(from, to);
+        if (!game.scenario.roadEdges.has(edge) || !canTrace(from, to)) continue;
+        road.add(to);
+        edges.add(edge);
+      }
+    }
+
+    const radius = 3;
+    const field = new Map(depots.map(id => [id, 0]));
+    const queue = depots.map(id => [id, 0]);
+    for (const [from, cost] of queue) {
+      if (field.get(from) !== cost) continue;
+      for (const to of neighbors(game, from)) {
+        if (!canTrace(from, to)) continue;
+        const next = cost + entryCost(game, from, to);
+        if (next > radius || next >= (field.get(to) ?? Infinity)) continue;
+        field.set(to, next);
+        queue.push([to, next]);
+      }
+    }
+    return { depots, road, edges, supplied: new Set([...road, ...field.keys()]) };
+  }
+
+  function checkTurnSupply(game) {
+    const network = supplyNetwork(game, game.turn);
+    for (const unit of game.units.filter(unit => unit.side === game.turn)) {
+      if (network.supplied.has(unit.position)) {
+        if (unit.outOfSupplyTurns) game.log.push(`${unitName(unit)}恢复补给`);
+        unit.outOfSupplyTurns = 0;
+        continue;
+      }
+      unit.outOfSupplyTurns++;
+      if (unit.outOfSupplyTurns >= 3) loseStep(game, unit, `连续断补给 ${unit.outOfSupplyTurns} 回合`);
+    }
+    checkElimination(game);
+  }
+
+  function reinforce(game, roll) {
+    const network = supplyNetwork(game, game.turn);
+    let attempts = network.depots.length;
+    for (const unit of game.units) {
+      if (!attempts) break;
+      if (unit.side !== game.turn || unit.steps !== 1 || !network.supplied.has(unit.position)) continue;
+      attempts--;
+      const die = roll();
+      if (die <= 3) unit.steps = 2;
+      game.log.push(`${unitName(unit)}补员 · 掷出 ${die} · ${die <= 3 ? '恢复满员' : '未成功'}`);
+    }
+    for (const unit of [...game.destroyed]) {
+      if (!attempts) break;
+      if (unit.side !== game.turn) continue;
+      const destination = network.depots.find(id => isOpen(game, id));
+      if (!destination) break;
+      attempts--;
+      const die = roll();
+      if (die === 1) {
+        game.destroyed = game.destroyed.filter(other => other !== unit);
+        Object.assign(unit, { position: destination, steps: 1, outOfSupplyTurns: 0,
+          moved: false, acted: false, disrupted: false, entrenched: false, defended: false });
+        game.units.push(unit);
+      }
+      game.log.push(`${unitName(unit)}重建 · 掷出 ${die} · ${die === 1 ? `以减员状态在 ${destination} 返回` : '未成功'}`);
+    }
   }
 
   function reach(game, unit) {
@@ -120,20 +203,41 @@
     const attack = attackers.reduce((sum, unit) => sum + attackValue(unit), 0);
     const allAcross = Boolean(attackers.length && attackers.every(unit => riverAt(game, unit.position, target.position)));
     const ground = target && terrain[game.scenario.cellMap.get(target.position).kind];
-    const defense = target ? Math.max(target.defense + (ground.bonus || 0),
-      target.defense * (ground.doubled || allAcross || target.entrenched ? 2 : 1)) : 0;
+    const baseDefense = target ? strength(target, 'defense') : 0;
+    const defense = target ? Math.max(baseDefense + (ground.bonus || 0),
+      baseDefense * (ground.doubled || allAcross || target.entrenched ? 2 : 1)) : 0;
     const ratio = defense ? attack / defense : 0;
     const column = game.scenario.odds.findLastIndex(value => ratio >= value);
     const modifiers = [allAcross && '全员跨河 ×2', ground?.doubled && '山地 ×2',
       ground?.bonus && `森林 +${ground.bonus}`, target?.entrenched && '堑壕 ×2'].filter(Boolean);
-    return { attackers, attack, defense, ratio, column, modifiers,
+    return { attackers, attack, defense, baseDefense, ratio, column, modifiers,
       columnName: column < 0 ? null : game.scenario.columns[column].label,
       results: column < 0 ? [] : game.scenario.crt.map(row => row[column]) };
   }
 
   function remove(game, unit, reason) {
+    unit.steps = 0;
     game.units = game.units.filter(other => other !== unit);
+    game.destroyed.push(unit);
     game.log.push(`${unitName(unit)} · ${reason}`);
+  }
+
+  function loseStep(game, unit, reason) {
+    unit.steps--;
+    if (unit.steps === 0) remove(game, unit, `${reason} · 消灭`);
+    else game.log.push(`${unitName(unit)} · ${reason} · 减员`);
+    return unit.steps > 0;
+  }
+
+  function battleLosses(result, die) {
+    return { attacker: result === 'EX' || result === 'AR' && die <= 2,
+      defender: result === 'EX' || result === 'DR3' || result === 'DR4' };
+  }
+
+  function resultText(result, die) {
+    const losses = battleLosses(result, die);
+    if (result === 'EX') return effects[result];
+    return `${effects[result]}${losses.attacker ? '，攻方损 1 阶' : ''}${losses.defender ? '，守方损 1 阶' : ''}`;
   }
 
   function retreatPaths(game, unit, steps) {
@@ -191,12 +295,20 @@
     const attack = preview(game, target, attackIds);
     if (attack.column < 0 || !Number.isInteger(die) || die < 1 || die > 6) return false;
     const result = attack.results[die - 1];
-    const participants = attack.attackers.map(unit => unit.id);
+    const targetCell = target.position;
     attack.attackers.forEach(unit => { unit.acted = true; });
     target.defended = true;
-    game.lastBattle = { die, result, column: attack.columnName, attack: attack.attack, defense: attack.defense };
-    game.log.push(`进攻 ${target.position} · ${attack.attack}:${attack.defense} → ${attack.columnName} · 掷出 ${die} · ${result} ${effects[result]}`);
-    const pending = { retreatIds: [], steps: 0, advance: false, targetCell: target.position, participants };
+    const text = resultText(result, die);
+    game.lastBattle = { die, result, text, targetCell, column: attack.columnName, attack: attack.attack, defense: attack.defense };
+    game.log.push(`进攻 ${targetCell} · ${attack.attack}:${attack.defense} → ${attack.columnName} · 掷出 ${die} · ${result} ${text}`);
+    const losses = battleLosses(result, die);
+    if (losses.attacker) {
+      const lead = attack.attackers.reduce((strongest, unit) => attackValue(unit) > attackValue(strongest) ? unit : strongest);
+      loseStep(game, lead, '战斗损失 1 阶');
+    }
+    if (losses.defender) loseStep(game, target, '战斗损失 1 阶');
+    const participants = attack.attackers.filter(unit => unit.steps > 0).map(unit => unit.id);
+    const pending = { retreatIds: [], steps: 0, advance: false, targetCell, participants };
     game.pending = pending;
     if (result === 'AE') attack.attackers.forEach(unit => remove(game, unit, '攻方全灭'));
     if (result === 'AR') {
@@ -208,10 +320,11 @@
       pending.advance = true;
     }
     if (result.startsWith('DR')) {
-      pending.retreatIds = [target.id];
+      if (target.steps > 0) pending.retreatIds = [target.id];
       pending.steps = Number(result.slice(2));
       pending.advance = true;
     }
+    if (result === 'EX' && target.steps === 0 && participants.length) pending.advance = true;
     settle(game);
     return true;
   }
@@ -258,13 +371,14 @@
     return true;
   }
 
-  function nextPhase(game) {
+  function nextPhase(game, roll = rollD6) {
     if (game.winner || game.pending) return false;
     if (game.phase === 'move') {
       game.phase = 'combat';
       game.log.push(`${names[game.turn]}进入战斗阶段`);
       return true;
     }
+    reinforce(game, roll);
     for (const unit of game.units.filter(unit => unit.side === game.turn)) {
       if (unit.disrupted) game.log.push(`${unitName(unit)}结束混乱`);
       unit.disrupted = unit.acted = unit.moved = false;
@@ -285,6 +399,8 @@
     game.units.forEach(unit => { unit.defended = false; });
     game.lastBattle = null;
     game.log.push(`第 ${game.round} 轮 · ${names[game.turn]}移动阶段`);
+    checkTurnSupply(game);
+    if (game.winner) return true;
     if (game.scenarioId === 'skirmish' && at(game, 'E4')?.side === game.turn) {
       game.scores[game.turn]++;
       game.log.push(`${names[game.turn]}占据 E4，获得 1 分`);
@@ -295,7 +411,7 @@
 
   const rules = { terrain, scenarios, effects, names, types, neighbors, riverAt, entryCost, at, unitById, unitName, designation,
     attackValue, defenseValue, newGame, enemyZone, reach, move, canDig, dig, attackersFor, preview,
-    rollBattle, currentRetreat, retreat, advance, nextPhase };
+    rollD6, resultText, supplyNetwork, rollBattle, currentRetreat, retreat, advance, nextPhase };
   if (typeof module === 'object') module.exports = rules;
   else root.HexRules = rules;
 })(globalThis);

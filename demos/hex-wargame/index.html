@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>界线 · 六角格兵棋</title>
-  <link rel="stylesheet" href="style.css?v=4">
-  <script src="scenarios.js?v=2" defer></script>
-  <script src="rules.js?v=2" defer></script>
-  <script src="game.js?v=4" defer></script>
+  <link rel="stylesheet" href="style.css?v=5">
+  <script src="scenarios.js?v=3" defer></script>
+  <script src="rules.js?v=3" defer></script>
+  <script src="game.js?v=5" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -35,6 +35,7 @@
         </div>
       </header>
       <p class="mission" id="mission"></p>
+      <div class="supply-toolbar"><button id="supply-toggle" class="button" type="button" aria-pressed="false">显示补给线</button><span id="supply-summary"></span></div>
       <div class="map-area" id="map-area" tabindex="0" aria-label="可滚动的六角棋盘"><div id="board" class="board"></div></div>
       <footer class="map-footer">
         <span><i class="legend-objective">◆</i> 目标</span>
@@ -43,6 +44,10 @@
         <span><i class="terrain-icon mountain-icon" aria-hidden="true">▲</i> 山地</span>
         <span><i class="legend-river"></i> 河流</span>
         <span><i class="legend-bridge"></i> 桥梁</span>
+        <span><i class="legend-road"></i> 道路</span>
+        <span><i class="legend-depot" aria-hidden="true">✚</i> 补给点</span>
+        <span><i class="legend-reduced" aria-hidden="true"></i> 减员</span>
+        <span><i class="legend-shortage" aria-hidden="true">2</i> 断供回合</span>
         <span><i class="legend-ridge"></i> 峭壁</span>
         <span><i class="legend-zone"></i> 敌方控制区</span>
         <span><i class="status-symbol" aria-hidden="true">▰</i> 堑壕</span>
@@ -71,6 +76,9 @@
           <li>森林防御 +1，山地和堑壕使防御翻倍。所有参战算子都跨河时，守方也获得翻倍防御。防御修正取最高项。桥梁依然按跨河结算战斗。</li>
           <li>撤退不能进入敌方控制区，无完整退路则移除。曲河阵线允许撤退穿过友军，只有退足后全部合法落点都被友军占据时，才可加退一格。守方撤退后混乱，下一己方回合不能移动、攻击或挖壕，回合结束恢复。</li>
           <li>曲河阵线中，同一守方算子每个战斗阶段最多被攻击一次。第四轮结束时，红方占据任一目标即胜；蓝方可提前抵达西侧任一突破口。中央争夺按回合开始时占据 E4 计分，先到 3 分，或第六轮结束时分高者获胜。</li>
+          <li>满员有两阶兵力。损一阶后攻防降到原值的 2/3（向下取整，至少 1），移动不变。再损一阶则移除。EX 时双方各损一阶。攻方每次损失由有效攻击最高的参战算子承担。</li>
+          <li>己方补给点沿相连道路供给，并向周边扩散 3 点移动力。补给不能过无桥河边、敌军占据格、敌方补给点或敌方控制区。每次己方回合开始检查断供，连续第三次起，每次损 1 阶。</li>
+          <li>己方回合结束时，每个仍可用的补给点提供一次尝试。先为有补给的减员部队补员（掷 1–3 恢复），剩余机会尝试在空的补给点重建已消灭部队（掷 1 成功，以减员状态返回）。</li>
         </ul>
       </details>
     </aside>

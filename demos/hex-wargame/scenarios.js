@@ -8,9 +8,9 @@
     blocked: { name: '峭壁', cost: Infinity },
   };
   const types = {
-    infantry: { name: '步兵', attack: 3, defense: 3, movement: 2 },
-    mobile: { name: '摩托化', attack: 5, defense: 2, movement: 3 },
-    armor: { name: '装甲' },
+    infantry: { name: '步兵', abbr: 'IN', attack: 3, defense: 3, movement: 2 },
+    mobile: { name: '摩托化', abbr: 'MOT', attack: 5, defense: 2, movement: 3 },
+    armor: { name: '装甲', abbr: 'AR' },
   };
   const edgeKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
   const distance = (a, b) => {
@@ -20,14 +20,14 @@
   };
 
   function buildScenario(config) {
-    const { width, height, riverBank, bridges, forests, mountains, cliffs, objectives, exits = [] } = config;
+    const { width, height, riverBank, bridges, forests, mountains, cliffs, objectives, exits = [], depots, roads } = config;
     const cells = Array.from({ length: width * height }, (_, index) => {
       const col = index % width;
       const row = Math.floor(index / width);
       const id = `${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[col]}${row + 1}`;
       const kind = cliffs.includes(id) ? 'blocked' : mountains.includes(id) ? 'mountain' : forests.includes(id) ? 'forest' : 'plain';
       return { id, col, row, q: col, r: row - Math.floor(col / 2), kind,
-        objective: objectives[id] || null, exit: exits.includes(id) };
+        objective: objectives[id] || null, depot: depots[id] || null, exit: exits.includes(id) };
     });
     const cellMap = new Map(cells.map(cell => [cell.id, cell]));
     const adjacent = new Map(cells.map(cell => [cell.id, cells.filter(other => distance(cell, other) === 1).map(other => other.id)]));
@@ -40,7 +40,15 @@
         rivers.set(key, { a, b, bridge: bridges.includes(key) });
       }
     }
-    return { ...config, cells, cellMap, adjacent, rivers, exits, odds: config.columns.map(col => col.value) };
+    const roadEdges = new Map();
+    for (const route of roads) {
+      for (let index = 1; index < route.length; index++) {
+        const [from, to] = route.slice(index - 1, index + 1);
+        if (!adjacent.get(from)?.includes(to)) throw new Error(`Invalid road connection: ${from}–${to}`);
+        roadEdges.set(edgeKey(from, to), [cellMap.get(from), cellMap.get(to)]);
+      }
+    }
+    return { ...config, cells, cellMap, adjacent, rivers, roadEdges, exits, odds: config.columns.map(col => col.value) };
   }
 
   const baseColumns = [
@@ -50,14 +58,22 @@
     crossing: buildScenario({
       name: '曲河阵线', width: 17, height: 11, rounds: 4, riverBank: [8, 8, 8, 9, 9, 9, 8, 8, 9, 9, 9],
       bridges: [edgeKey('H3', 'I3'), edgeKey('I6', 'J6'), edgeKey('I10', 'J10')],
+      depots: { E3: 'red', E9: 'red', L5: 'blue', O10: 'blue' },
+      roads: [
+        'A3 B3 C3 D3 E3 F3 G3 H3 I3 J3 K3 L3 M3 N3 O3 P3 Q3'.split(' '),
+        'A6 B6 C6 D6 E6 F6 G6 H6 I6 J6 K6 L6 M6 N6 O6 P6 Q6'.split(' '),
+        'A10 B10 C10 D10 E10 F10 G10 H10 I10 J10 K10 L10 M10 N10 O10 P10 Q10'.split(' '),
+        'E3 E4 E5 E6 E7 E8 E9 E10'.split(' '), 'L3 L4 L5 L6 L7 L8 L9 L10'.split(' '),
+        'M6 M7 M8 M9 M10'.split(' '), 'O6 O7 O8 O9 O10'.split(' '),
+      ],
       forests: ['D2','E2','F2','D3','E3','F3','E4','C8','D8','D9','E8','G10','H10','K2','L2','M2','K3','L3','N9','O9','N10','O10'],
       mountains: ['F5','G5','F6','G6','H6','F7','G7','L7','M7','L8','M8','N8','M9','N7'],
       cliffs: ['G1','H1','F11','G11','L11','M11'], objectives: { L5: '石桥镇', M8: '白岭高地' }, exits: ['A5', 'A6', 'A7'],
       columns: [...baseColumns, { label: '4:1', value: 4 }, { label: '5:1', value: 5 }, { label: '6:1+', value: 6 }],
       crt: [
         ['AE', 'AR', 'AR', 'AR',  'DR1', 'DR2', 'DR4'],
-        ['AR', 'AR', 'AR', 'DR1', 'DR2', 'DR3', 'DE'],
-        ['AR', 'AR', 'DR1','DR2', 'DR3', 'DR4', 'DE'],
+        ['AR', 'AR', 'EX', 'DR1', 'DR2', 'DR3', 'DE'],
+        ['AR', 'EX', 'DR1','DR2', 'DR3', 'DR4', 'DE'],
         ['AR', 'DR1','DR2','DR3', 'DR4', 'DE',  'DE'],
         ['AR', 'DR2','DR3','DR4', 'DE',  'DE',  'DE'],
         ['DR1','DR3','DR4','DE',  'DE',  'DE',  'DE'],
@@ -80,10 +96,12 @@
     skirmish: buildScenario({
       name: '中央争夺', width: 9, height: 7, rounds: 6, riverBank: [6, 6, 5, 5, 5, 6, 6],
       bridges: [edgeKey('E4', 'F4')], forests: ['B3','C4','G4','H4','D6','G7'],
+      depots: { C3: 'red', C5: 'red', G3: 'blue', G5: 'blue' },
+      roads: ['A4 B4 C4 D4 E4 F4 G4 H4 I4'.split(' '), ['C3','C4','C5'], ['G3','G4','G5'], ['A4','A5','B5']],
       mountains: ['D2','F2','F6'], cliffs: ['A2','I2','C2','G2','C6','G6','A6','I6'],
       objectives: { E4: '中央计分点' }, columns: [...baseColumns, { label: '4:1+', value: 4 }],
       crt: [
-        ['AE','AR','AR','AR','DR1'], ['AR','AR','AR','DR1','DR1'], ['AR','AR','DR1','DR1','DR2'],
+        ['AE','AR','AR','AR','DR1'], ['AR','AR','EX','DR1','DR1'], ['AR','EX','DR1','DR1','DR2'],
         ['AR','DR1','DR1','DR2','DR2'], ['AR','DR1','DR2','DR2','DE'], ['DR1','DR2','DR2','DE','DE'],
       ],
       setup: [
