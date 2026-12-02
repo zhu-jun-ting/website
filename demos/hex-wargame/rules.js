@@ -58,7 +58,9 @@
 
   function entryCost(game, from, to) {
     const river = riverAt(game, from, to);
-    return terrain[game.scenario.cellMap.get(to).kind].cost + (river && !river.bridge ? 1 : 0);
+    const ground = terrain[game.scenario.cellMap.get(to).kind].cost;
+    const road = game.scenario.roadEdges.has(edgeKey(from, to));
+    return (road && ground < Infinity ? 1 : ground) + (river && !river.bridge ? 1 : 0);
   }
 
   function supplyNetwork(game, side) {
@@ -90,11 +92,10 @@
     const queue = [...fieldCost];
     for (const [from, cost] of queue) {
       if (fieldCost.get(from) !== cost) continue;
-      // Expand from the depot, but charge for entering each hex on the way back to it.
-      const step = cost === 0 ? 1 : terrain[game.scenario.cellMap.get(from).kind].cost;
       for (const to of neighbors(game, from)) {
         if (!canTrace(from, to)) continue;
-        const next = cost + step;
+        // Expand outward, but price the route in the opposite direction, back to the depot.
+        const next = cost + (cost === 0 ? 1 : entryCost(game, to, from));
         if (next > radius || next >= (fieldCost.get(to) ?? Infinity)) continue;
         fieldCost.set(to, next);
         fieldParent.set(to, from);
