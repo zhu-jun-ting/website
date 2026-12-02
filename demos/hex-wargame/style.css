@@ -46,6 +46,7 @@ h1, h2, p { margin: 0; }
 .board { width: min(100%, var(--max-width)); margin-inline: auto; position: relative; isolation: isolate; container: map-board / inline-size; }
 @media (any-pointer: fine) {
   .map-area .hex { cursor: grab; }
+  .map-area .hex.occupied { cursor: pointer; }
   .map-area.panning, .map-area.panning .hex { cursor: grabbing; }
 }
 @media (any-pointer: coarse) {
@@ -81,6 +82,7 @@ h1, h2, p { margin: 0; }
 }
 .hex.depot::after { content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .hex.depot-cut::after { background: repeating-linear-gradient(45deg, var(--depot-line) 0 4px, transparent 4px 8px); }
+.hex.depot.supply-source { --depot-line: #e8ffab; }
 .hex:hover:not(.blocked) { background: #a4b495; z-index: 1; }
 .hex:focus-visible { background: white; z-index: 3; }
 .hex.move-option { --cell: #526b4a; background: #adcf94; z-index: 2; }
@@ -98,10 +100,17 @@ h1, h2, p { margin: 0; }
 .terrain-icon { font-style: normal; line-height: 1; }
 .forest-icon { color: #bfd2a1; }
 .mountain-icon { color: #dec3a3; }
-.river-layer, .road-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.river-layer, .road-layer, .supply-trace, .motion-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .road-layer { z-index: 1; }
-.road-segment { position: absolute; width: calc(86.603% / var(--board-span) + 2px); height: 2px; border-radius: 4px; background: #a98f66; opacity: .75; }
+.road-segment, .trace-segment { position: absolute; width: calc(86.603% / var(--board-span) + 2px); border-radius: 4px; }
+.road-segment { height: 2px; background: #a98f66; opacity: .75; }
 .road-segment.connected { height: 4px; background: #c0e696; opacity: 1; }
+.trace-segment { height: 4px; background: #e8ffab; box-shadow: 0 0 0 1px #2b411e, 0 0 7px #d6ffa77f; }
+.motion-layer { z-index: 6; }
+.counter.in-motion { visibility: hidden; }
+.motion-token.retreating .counter { outline: 2px solid #ffe0a4; }
+.motion-token.advancing .counter { outline: 2px solid #a8e8ed; }
+.impact-flash::after { content: ''; position: absolute; inset: 14%; border: 2px solid #fff1b9; border-radius: 50%; box-shadow: 0 0 9px #e47040, inset 0 0 9px #e47040; }
 .river-edge { position: absolute; width: calc(50% / var(--board-span) + 2px); height: 4px; border-radius: 2px; background: #71b8bb; box-shadow: 0 0 0 1px #233936; }
 .river-edge.bridge::after { content: ''; position: absolute; width: 10px; height: 12px; top: 50%; left: 50%; translate: -50% -50%; background: #f1ce85; border: 2px solid #4e482b; border-radius: 2px; }
 .hex-markers { position: absolute; inset: 0; z-index: 5; pointer-events: none; }

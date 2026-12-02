@@ -71,18 +71,22 @@
     };
     const depots = game.scenario.cells.filter(cell => cell.depot === side && usable(cell.id)).map(cell => cell.id);
     const road = new Set(depots);
+    const roadParent = new Map(depots.map(id => [id, null]));
     const edges = new Set();
     for (const from of road) {
       for (const to of neighbors(game, from)) {
         const edge = edgeKey(from, to);
         if (!game.scenario.roadEdges.has(edge) || !canTrace(from, to)) continue;
-        road.add(to);
         edges.add(edge);
+        if (road.has(to)) continue;
+        road.add(to);
+        roadParent.set(to, from);
       }
     }
 
     const radius = 3;
     const field = new Map(depots.map(id => [id, 0]));
+    const fieldParent = new Map(depots.map(id => [id, null]));
     const queue = depots.map(id => [id, 0]);
     for (const [from, cost] of queue) {
       if (field.get(from) !== cost) continue;
@@ -91,10 +95,19 @@
         const next = cost + entryCost(game, from, to);
         if (next > radius || next >= (field.get(to) ?? Infinity)) continue;
         field.set(to, next);
+        fieldParent.set(to, from);
         queue.push([to, next]);
       }
     }
-    return { depots, road, edges, supplied: new Set([...road, ...field.keys()]) };
+    return { depots, road, edges, roadParent, fieldParent, supplied: new Set([...road, ...field.keys()]) };
+  }
+
+  function supplyPath(network, position) {
+    const parents = network.roadParent.has(position) ? network.roadParent : network.fieldParent;
+    if (!parents.has(position)) return [];
+    const path = [];
+    for (let id = position; id !== null; id = parents.get(id)) path.push(id);
+    return path;
   }
 
   function checkTurnSupply(game) {
@@ -415,7 +428,7 @@
 
   const rules = { terrain, scenarios, effects, names, types, neighbors, riverAt, entryCost, at, unitById, unitName, designation,
     attackValue, defenseValue, newGame, enemyZone, reach, move, canDig, dig, attackersFor, preview,
-    rollD6, resultText, supplyNetwork, rollBattle, currentRetreat, retreat, advance, nextPhase };
+    rollD6, resultText, supplyNetwork, supplyPath, rollBattle, currentRetreat, retreat, advance, nextPhase };
   if (typeof module === 'object') module.exports = rules;
   else root.HexRules = rules;
 })(globalThis);

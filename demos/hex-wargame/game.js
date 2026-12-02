@@ -17,12 +17,41 @@
   let showSupply = false;
   let rolling = null;
   let resultCell = null;
+  let hoveredCell = null;
+  let supplySource = null;
+  let supplyNetworks;
+  let supplyTrace;
+  let motionLayer;
+  let animating = false;
   const echelon = { 营: 'II', 团: 'III', 旅: 'X', 师: 'XX', 军: 'XXX' };
 
   const statusIcons = { entrenched: ['▰', '堑壕'], disrupted: ['ϟ', '混乱'], acted: ['✓', '已行动'],
     moved: ['➜', '已移动'], defended: ['⊘', '已被攻击'] };
   const hexButtons = new Map();
   const roadMarks = new Map();
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const x = cell => cell.col * 0.75 + 0.5;
+  const y = cell => cell.row + (cell.col % 2) * 0.5 + 0.5;
+
+  function layer(className) {
+    const element = document.createElement('div');
+    element.className = className;
+    element.setAttribute('aria-hidden', 'true');
+    return element;
+  }
+
+  function lineBetween(a, b, className, perpendicular = false) {
+    const line = document.createElement('span');
+    const { width, height } = game.scenario;
+    const span = (width - 1) * 0.75 + 1;
+    const rows = height + 0.5;
+    const angle = Math.atan2((y(b) - y(a)) * Math.sqrt(3) / 2, x(b) - x(a));
+    line.className = className;
+    line.style.left = `${(x(a) + x(b)) / (2 * span) * 100}%`;
+    line.style.top = `${(y(a) + y(b)) / (2 * rows) * 100}%`;
+    line.style.transform = `translate(-50%, -50%) rotate(${angle + (perpendicular ? Math.PI / 2 : 0)}rad)`;
+    return line;
+  }
 
   function buildBoard() {
     const { cells, rivers, roadEdges, width, height } = game.scenario;
@@ -36,8 +65,6 @@
     board.replaceChildren();
     hexButtons.clear();
     roadMarks.clear();
-    const x = cell => cell.col * 0.75 + 0.5;
-    const y = cell => cell.row + (cell.col % 2) * 0.5 + 0.5;
     for (const cell of cells) {
       const slot = document.createElement('div');
       slot.className = 'hex-slot';
@@ -53,33 +80,20 @@
       board.append(slot);
       hexButtons.set(cell.id, button);
     }
-    const roads = document.createElement('div');
-    roads.className = 'road-layer';
-    roads.setAttribute('aria-hidden', 'true');
+    const roads = layer('road-layer');
     for (const [key, [a, b]] of roadEdges) {
-      const road = document.createElement('span');
-      road.className = 'road-segment';
-      const angle = Math.atan2((y(b) - y(a)) * Math.sqrt(3) / 2, x(b) - x(a));
-      road.style.left = `${(x(a) + x(b)) / (2 * span) * 100}%`;
-      road.style.top = `${(y(a) + y(b)) / (2 * rows) * 100}%`;
-      road.style.transform = `translate(-50%, -50%) rotate(${angle}rad)`;
+      const road = lineBetween(a, b, 'road-segment');
       roads.append(road);
       roadMarks.set(key, road);
     }
     board.append(roads);
-    const edges = document.createElement('div');
-    edges.className = 'river-layer';
-    edges.setAttribute('aria-hidden', 'true');
+    const edges = layer('river-layer');
     for (const { a, b, bridge } of rivers.values()) {
-      const edge = document.createElement('span');
-      const angle = Math.atan2((y(b) - y(a)) * Math.sqrt(3) / 2, x(b) - x(a));
-      edge.className = `river-edge${bridge ? ' bridge' : ''}`;
-      edge.style.left = `${(x(a) + x(b)) / (2 * span) * 100}%`;
-      edge.style.top = `${(y(a) + y(b)) / (2 * rows) * 100}%`;
-      edge.style.transform = `translate(-50%, -50%) rotate(${angle + Math.PI / 2}rad)`;
-      edges.append(edge);
+      edges.append(lineBetween(a, b, `river-edge${bridge ? ' bridge' : ''}`, true));
     }
-    board.append(edges);
+    supplyTrace = layer('supply-trace');
+    motionLayer = layer('motion-layer');
+    board.append(edges, supplyTrace, motionLayer);
     applyZoom();
   }
 
@@ -149,10 +163,9 @@
   function renderBoard(retreatAction) {
     const reachable = rules.reach(game, rules.unitById(game, selected));
     const zone = rules.enemyZone(game, game.turn);
-    const supply = { red: rules.supplyNetwork(game, 'red'), blue: rules.supplyNetwork(game, 'blue') };
+    const supply = supplyNetworks = { red: rules.supplyNetwork(game, 'red'), blue: rules.supplyNetwork(game, 'blue') };
     const activeSupply = supply[game.turn];
     for (const [key, road] of roadMarks) road.classList.toggle('connected', showSupply && activeSupply.edges.has(key));
-    $('supply-summary').textContent = `${names[game.turn]} · ${activeSupply.depots.length} 个可用补给点`;
     for (const cell of game.scenario.cells) {
       const hex = hexButtons.get(cell.id);
       const unit = rules.at(game, cell.id);
@@ -163,7 +176,7 @@
       hex.className = ['hex', (cell.col + 2 * cell.row) % 3 === 0 && 'alt', zone.has(cell.id) && 'zoned',
         cell.kind, cell.objective && 'objective', cell.exit && 'exit', move && 'move-option', retreat && 'retreat-option',
         cell.depot && `depot depot-${cell.depot}`, cell.depot && !depotActive && 'depot-cut',
-        showSupply && activeSupply.supplied.has(cell.id) && 'supplied',
+        showSupply && activeSupply.supplied.has(cell.id) && 'supplied', unit && 'occupied',
         unit && unit.id === targetId && 'target', unit && (unit.id === selected || unit === retreatAction?.unit) && 'selected',
         game.pending?.advance && !retreatAction && cell.id === game.pending.targetCell && 'advance-cell',
       ].filter(Boolean).join(' ');
@@ -187,6 +200,115 @@
         ${move || retreat ? `<span class="path-dot" aria-hidden="true">${route?.cost ?? ''}</span>` : ''}`;
       hex.nextElementSibling.innerHTML = unit ? counter(unit, supplied) : '';
     }
+    renderSupplyTrace();
+  }
+
+  function renderSupplyTrace() {
+    const unit = hoveredCell && rules.at(game, hoveredCell);
+    const summary = $('supply-summary');
+    const previousSource = hexButtons.get(supplySource);
+    previousSource?.classList.remove('supply-source');
+    supplySource = null;
+    supplyTrace.replaceChildren();
+    if (!unit || animating) {
+      summary.textContent = `${names[game.turn]} · ${supplyNetworks[game.turn].depots.length} 个可用补给点`;
+      return;
+    }
+    const path = rules.supplyPath(supplyNetworks[unit.side], hoveredCell);
+    if (!path.length) {
+      summary.textContent = `${hoveredCell} · 无可用补给线路`;
+      return;
+    }
+    supplySource = path.at(-1);
+    hexButtons.get(supplySource)?.classList.add('supply-source');
+    summary.textContent = path.length === 1 ? `${hoveredCell} · 本格补给点` : `${hoveredCell} → ${supplySource} 补给点`;
+    const { cellMap } = game.scenario;
+    for (let i = 1; i < path.length; i++) {
+      const line = lineBetween(cellMap.get(path[i - 1]), cellMap.get(path[i]), 'trace-segment');
+      line.dataset.edge = `${path[i - 1]} ${path[i]}`;
+      supplyTrace.append(line);
+    }
+  }
+
+  function setSupplyHover(cell) {
+    if (hoveredCell === cell) return;
+    hoveredCell = cell;
+    renderSupplyTrace();
+  }
+
+  function snapshotCounter(unit) {
+    const old = hexButtons.get(unit.position)?.nextElementSibling.querySelector('.counter');
+    return { id: unit.id, cell: unit.position, steps: unit.steps, card: old?.cloneNode(true) };
+  }
+
+  function motionToken(snapshot, kind) {
+    const token = document.createElement('span');
+    token.className = `hex-slot motion-token ${kind}`;
+    token.append(snapshot.card);
+    motionLayer.append(token);
+    return token;
+  }
+
+  function cellPosition(id) {
+    const slot = hexButtons.get(id)?.parentElement;
+    return { left: slot.style.left, top: slot.style.top };
+  }
+
+  function showChanges({ travel, impact, losses = [] } = {}) {
+    if (reducedMotion.matches || typeof board.animate !== 'function' || (!travel && !impact && !losses.length)) {
+      render();
+      return;
+    }
+    animating = true;
+    render();
+    const animations = [];
+    if (travel?.card) {
+      const token = motionToken(travel, travel.kind);
+      const destination = travel.path.at(-1);
+      const settled = hexButtons.get(destination).nextElementSibling.querySelector('.counter');
+      settled?.classList.add('in-motion');
+      animations.push(token.animate(travel.path.map(cellPosition), {
+        duration: Math.min(950, 150 * (travel.path.length - 1) + 95), easing: 'linear', fill: 'both',
+      }));
+    }
+    if (impact) {
+      const flash = document.createElement('div');
+      flash.className = 'hex-slot impact-flash';
+      Object.assign(flash.style, cellPosition(impact));
+      motionLayer.append(flash);
+      animations.push(flash.animate([{ opacity: 0, scale: '.7' }, { opacity: 1, scale: '1', offset: .2 },
+        { opacity: 0, scale: '1.14' }], { duration: 360, easing: 'ease-out' }));
+    }
+    for (const loss of losses) {
+      const survivor = rules.unitById(game, loss.id);
+      if (survivor && survivor.steps === loss.steps) continue;
+      if (survivor) {
+        const card = hexButtons.get(survivor.position).nextElementSibling.querySelector('.counter');
+        if (card) animations.push(card.animate([{ filter: 'brightness(1.55)' }, { filter: 'brightness(1)' }], 300));
+      } else if (loss.card) {
+        const token = motionToken(loss, 'eliminated');
+        Object.assign(token.style, cellPosition(loss.cell));
+        animations.push(token.animate([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '.75' }],
+          { duration: 390, easing: 'ease-in', fill: 'both' }));
+      }
+    }
+    Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      motionLayer.replaceChildren();
+      animating = false;
+      render();
+    });
+  }
+
+  function travelUnit(unit, path, kind, apply) {
+    const travel = { ...snapshotCounter(unit), path, kind };
+    if (!apply()) return;
+    resultCell = null;
+    showChanges({ travel });
+  }
+
+  function advanceUnit(unit) {
+    const target = game.pending.targetCell;
+    travelUnit(unit, [unit.position, target], 'advancing', () => rules.advance(game, unit.id));
   }
 
   function unitDetails(unit) {
@@ -257,7 +379,7 @@
     const roll = { die: rules.rollD6(), target: target.id, cell: target.position, participants: [...attackIds] };
     rolling = roll;
     render();
-    const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const animate = !reducedMotion.matches;
     const timer = animate ? window.setInterval(() => {
       const face = $('dice-face');
       if (face) face.innerHTML = diceFace(rules.rollD6());
@@ -266,9 +388,10 @@
       if (timer !== null) window.clearInterval(timer);
       if (rolling !== roll) return;
       rolling = null;
+      const losses = [roll.target, ...roll.participants].map(id => rules.unitById(game, id)).filter(Boolean).map(snapshotCounter);
       if (rules.rollBattle(game, roll.target, roll.participants, roll.die)) resultCell = roll.cell;
       resetSelection();
-      render();
+      showChanges(resultCell ? { impact: roll.cell, losses } : {});
     }, animate ? 790 : 160);
   }
 
@@ -368,7 +491,7 @@
     controls.innerHTML = markup;
     if (focusedId) $(focusedId)?.focus({ preventScroll: true });
     next.hidden = Boolean(game.winner);
-    next.disabled = Boolean(game.pending || rolling);
+    next.disabled = Boolean(game.pending || rolling || animating);
     next.textContent = game.phase === 'move' ? '进入战斗阶段 →' : '结束回合 →';
   }
 
@@ -381,7 +504,7 @@
     $('score').setAttribute('aria-label', large ? '存活算子' : '比分');
     $('red-score').textContent = large ? game.units.filter(unit => unit.side === 'red').length : game.scores.red;
     $('blue-score').textContent = large ? game.units.filter(unit => unit.side === 'blue').length : game.scores.blue;
-    $('restart').disabled = $('scenario').disabled = $('supply-toggle').disabled = Boolean(rolling);
+    $('restart').disabled = $('scenario').disabled = $('supply-toggle').disabled = Boolean(rolling || animating);
     $('mission').textContent = large ? '红方在第四轮结束时占据 L5 石桥镇或 M8 白岭高地。蓝方守住两处，或从 A5–A7 突破。' :
       '占住 E4，在己方回合开始时得分。先到 3 分获胜。';
     $('phase-track').innerHTML = `<span ${game.phase === 'move' ? 'aria-current="step"' : ''}>移动</span><b aria-hidden="true">→</b>
@@ -398,14 +521,23 @@
 
   board.addEventListener('click', event => {
     const button = event.target.closest('button[data-cell]');
-    if (!button || game.winner || rolling) return;
+    if (!button || game.winner || rolling || animating) return;
     const id = button.dataset.cell;
     const unit = rules.at(game, id);
     if (game.pending) {
-      if (!rules.retreat(game, id) && (!unit || !rules.advance(game, unit.id))) return;
+      const retreat = rules.currentRetreat(game);
+      const path = retreat?.paths.get(id);
+      if (path) travelUnit(retreat.unit, path, 'retreating', () => rules.retreat(game, id));
+      else if (!retreat && unit && game.pending.participants.includes(unit.id)) advanceUnit(unit);
+      return;
     } else if (game.phase === 'move') {
       if (unit?.side === game.turn) selected = selected === unit.id ? null : unit.id;
-      else if (!rules.move(game, selected, id)) selected = null;
+      else {
+        const moving = rules.unitById(game, selected);
+        const route = rules.reach(game, moving).get(id);
+        if (route) return travelUnit(moving, route.path, 'moving', () => rules.move(game, moving.id, id));
+        selected = null;
+      }
     } else if (unit?.side === game.turn && rules.attackersFor(game, rules.unitById(game, targetId)).includes(unit)) {
       toggleAttacker(unit.id);
     } else {
@@ -428,7 +560,7 @@
 
   function controlClick(event) {
     const button = event.target.closest('button');
-    if (!button || button.disabled || rolling) return;
+    if (!button || button.disabled || rolling || animating) return;
     const target = rules.unitById(game, targetId);
     if (button.id === 'close-preview') {
       resultCell = null;
@@ -440,7 +572,7 @@
     if (button.id === 'dig') rules.dig(game, selected);
     else if (button.id === 'roll') return startRoll();
     else if (button.id === 'skip-advance') rules.advance(game);
-    else if (button.dataset.advance) rules.advance(game, button.dataset.advance);
+    else if (button.dataset.advance) return advanceUnit(rules.unitById(game, button.dataset.advance));
     else return;
     resultCell = null;
     render();
@@ -455,7 +587,7 @@
   });
 
   $('next').addEventListener('click', () => {
-    if (rolling) return;
+    if (rolling || animating) return;
     if (!rules.nextPhase(game)) return;
     resultCell = null;
     resetSelection();
@@ -464,6 +596,7 @@
 
   function startScenario() {
     game = rules.newGame($('scenario').value);
+    hoveredCell = supplySource = null;
     resultCell = null;
     resetSelection();
     zoomControl.value = game.scenarioId === 'crossing' || window.matchMedia('(max-width: 550px)').matches ? 'detail' : 'fit';
@@ -490,6 +623,12 @@
   let pan = null;
   let suppressClick = false;
 
+  mapArea.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse' || event.buttons || animating) return;
+    setSupplyHover(event.target.closest('.hex.occupied')?.dataset.cell ?? null);
+  });
+  mapArea.addEventListener('pointerleave', () => setSupplyHover(null));
+
   mapArea.addEventListener('pointerdown', event => {
     suppressClick = false;
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
@@ -509,6 +648,7 @@
     if (!pan.started) {
       if (Math.hypot(x, y) < 5) return;
       pan.started = true;
+      setSupplyHover(null);
       mapArea.setPointerCapture(event.pointerId);
       mapArea.classList.add('panning');
     }
@@ -545,6 +685,7 @@
     const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? mapArea.clientHeight : 1);
     const width = Math.min(maximum, Math.max(minimum, current * Math.exp(-pixels * .0018)));
     if (Math.abs(width - current) < .5) return;
+    setSupplyHover(null);
     zoomAround(event.clientX, event.clientY, () => {
       board.dataset.zoom = 'custom';
       board.style.width = `${width}px`;
