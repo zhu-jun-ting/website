@@ -10,6 +10,8 @@
   const controls = $('controls');
   const combatPopover = $('combat-popover');
   const popoverBody = $('popover-body');
+  const referenceHexWidth = 78;
+  let boardSpan;
   let game = rules.newGame();
   let selected = null;
   let targetId = null;
@@ -60,7 +62,7 @@
 
   function buildBoard() {
     const { cells, rivers, roadEdges, width, height } = game.scenario;
-    const span = (width - 1) * 0.75 + 1;
+    const span = boardSpan = (width - 1) * 0.75 + 1;
     const rows = height + 0.5;
     const physicalHeight = rows * hexHeight;
     board.style.setProperty('--board-span', span);
@@ -749,4 +751,8 @@
   }, { passive: false });
 
   startScenario();
+  new ResizeObserver(([entry]) => {
+    board.style.setProperty('--counter-scale', entry.contentRect.width / (boardSpan * referenceHexWidth));
+    placeCombatPreview();
+  }).observe(board);
 })();
