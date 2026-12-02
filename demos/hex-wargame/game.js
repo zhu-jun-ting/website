@@ -18,9 +18,11 @@
   let rolling = null;
   let resultCell = null;
   let hoveredCell = null;
+  let reachable = new Map();
   let supplySource = null;
   let supplyNetworks;
   let supplyTrace;
+  let movementTrace;
   let motionLayer;
   let animating = false;
   const echelon = { 营: 'II', 团: 'III', 旅: 'X', 师: 'XX', 军: 'XXX' };
@@ -30,8 +32,11 @@
   const hexButtons = new Map();
   const roadMarks = new Map();
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const hexHeight = Math.sqrt(3) / 2;
   const x = cell => cell.col * 0.75 + 0.5;
   const y = cell => cell.row + (cell.col % 2) * 0.5 + 0.5;
+  const controllingUnits = id => rules.neighbors(game, id).map(neighbor => rules.at(game, neighbor))
+    .filter(unit => unit && unit.side !== game.turn);
 
   function layer(className) {
     const element = document.createElement('div');
@@ -45,7 +50,7 @@
     const { width, height } = game.scenario;
     const span = (width - 1) * 0.75 + 1;
     const rows = height + 0.5;
-    const angle = Math.atan2((y(b) - y(a)) * Math.sqrt(3) / 2, x(b) - x(a));
+    const angle = Math.atan2((y(b) - y(a)) * hexHeight, x(b) - x(a));
     line.className = className;
     line.style.left = `${(x(a) + x(b)) / (2 * span) * 100}%`;
     line.style.top = `${(y(a) + y(b)) / (2 * rows) * 100}%`;
@@ -57,7 +62,7 @@
     const { cells, rivers, roadEdges, width, height } = game.scenario;
     const span = (width - 1) * 0.75 + 1;
     const rows = height + 0.5;
-    const physicalHeight = rows * Math.sqrt(3) / 2;
+    const physicalHeight = rows * hexHeight;
     board.style.setProperty('--board-span', span);
     board.style.setProperty('--board-rows', rows);
     board.style.aspectRatio = `${span} / ${physicalHeight}`;
@@ -92,8 +97,15 @@
       edges.append(lineBetween(a, b, `river-edge${bridge ? ' bridge' : ''}`, true));
     }
     supplyTrace = layer('supply-trace');
+    movementTrace = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    movementTrace.classList.add('movement-trace');
+    movementTrace.setAttribute('aria-hidden', 'true');
+    movementTrace.setAttribute('viewBox', `0 0 ${span} ${physicalHeight}`);
+    movementTrace.innerHTML = `<defs><marker id="move-arrowhead" viewBox="0 0 10 8" refX="9" refY="4"
+      markerWidth=".22" markerHeight=".17" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 10 4 0 8Z"/></marker></defs>
+      <polyline marker-end="url(#move-arrowhead)"/>`;
     motionLayer = layer('motion-layer');
-    board.append(edges, supplyTrace, motionLayer);
+    board.append(edges, supplyTrace, movementTrace, motionLayer);
     applyZoom();
   }
 
@@ -161,7 +173,7 @@
   }
 
   function renderBoard(retreatAction) {
-    const reachable = rules.reach(game, rules.unitById(game, selected));
+    reachable = rules.reach(game, rules.unitById(game, selected));
     const zone = rules.enemyZone(game, game.turn);
     const supply = supplyNetworks = { red: rules.supplyNetwork(game, 'red'), blue: rules.supplyNetwork(game, 'blue') };
     const activeSupply = supply[game.turn];
@@ -187,7 +199,9 @@
         ...(unit ? unitStatuses(unit).map(([, label]) => label) : []),
         unit && (unit.steps === 1 ? '减员' : '满员'), unit && (supplied ? '有补给' : `断供 ${unit.outOfSupplyTurns} 回合`),
         game.phase === 'move' && unit?.side === game.turn && `剩余 ${unit.remainingMovement} 点移动力`,
-        move && `可移动 (${route.cost} 点)`, retreat && '可撤退',
+        move && `可移动 (${route.cost} 点)`,
+        move && zone.has(cell.id) && `进入${controllingUnits(cell.id).map(rules.unitName).join('、')}控制区，必须停止`,
+        retreat && '可撤退',
       ].filter(Boolean).join('，');
       hex.setAttribute('aria-label', description);
       hex.title = description;
@@ -201,6 +215,7 @@
       hex.nextElementSibling.innerHTML = unit ? counter(unit, supplied) : '';
     }
     renderSupplyTrace();
+    renderMovementTrace();
   }
 
   function renderSupplyTrace() {
@@ -232,10 +247,40 @@
     }
   }
 
-  function setSupplyHover(cell) {
+  function renderMovementTrace() {
+    for (const hex of board.querySelectorAll('.move-through, .move-destination, .move-zoc, .zoc-preview, .zoc-source')) {
+      hex.classList.remove('move-through', 'move-destination', 'move-zoc', 'zoc-preview', 'zoc-source');
+    }
+    const arrow = movementTrace.querySelector('polyline');
+    const route = !animating && reachable.get(hoveredCell);
+    if (!route) {
+      arrow.removeAttribute('points');
+      return;
+    }
+    const points = route.path.map(id => {
+      const cell = game.scenario.cellMap.get(id);
+      return [x(cell), y(cell) * hexHeight];
+    });
+    const [fromX, fromY] = points.at(-2);
+    const [toX, toY] = points.at(-1);
+    const gap = .24 / Math.hypot(toX - fromX, toY - fromY);
+    points[points.length - 1] = [toX + (fromX - toX) * gap, toY + (fromY - toY) * gap];
+    arrow.setAttribute('points', points.map(point => point.join(',')).join(' '));
+    for (const id of route.path.slice(1, -1)) hexButtons.get(id).classList.add('move-through');
+    const destination = hexButtons.get(hoveredCell);
+    destination.classList.add('move-destination');
+    for (const enemy of controllingUnits(hoveredCell)) {
+      destination.classList.add('move-zoc');
+      hexButtons.get(enemy.position).classList.add('zoc-source');
+      for (const id of rules.neighbors(game, enemy.position)) hexButtons.get(id).classList.add('zoc-preview');
+    }
+  }
+
+  function setBoardHover(cell) {
     if (hoveredCell === cell) return;
     hoveredCell = cell;
     renderSupplyTrace();
+    renderMovementTrace();
   }
 
   function snapshotCounter(unit) {
@@ -618,6 +663,7 @@
   });
   zoomControl.addEventListener('change', () => {
     if (zoomControl.value === 'custom') return;
+    setBoardHover(null);
     const rect = mapArea.getBoundingClientRect();
     zoomAround(rect.left + mapArea.clientWidth / 2, rect.top + mapArea.clientHeight / 2, applyZoom);
   });
@@ -627,9 +673,15 @@
 
   mapArea.addEventListener('pointermove', event => {
     if (event.pointerType !== 'mouse' || event.buttons || animating) return;
-    setSupplyHover(event.target.closest('.hex.occupied')?.dataset.cell ?? null);
+    setBoardHover(event.target.closest('.hex')?.dataset.cell ?? null);
   });
-  mapArea.addEventListener('pointerleave', () => setSupplyHover(null));
+  mapArea.addEventListener('pointerleave', () => setBoardHover(null));
+  board.addEventListener('focusin', event => {
+    if (event.target.matches('.hex:focus-visible')) setBoardHover(event.target.dataset.cell);
+  });
+  board.addEventListener('focusout', event => {
+    if (!board.contains(event.relatedTarget)) setBoardHover(null);
+  });
 
   mapArea.addEventListener('pointerdown', event => {
     suppressClick = false;
@@ -650,7 +702,7 @@
     if (!pan.started) {
       if (Math.hypot(x, y) < 5) return;
       pan.started = true;
-      setSupplyHover(null);
+      setBoardHover(null);
       mapArea.setPointerCapture(event.pointerId);
       mapArea.classList.add('panning');
     }
@@ -687,7 +739,7 @@
     const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? mapArea.clientHeight : 1);
     const width = Math.min(maximum, Math.max(minimum, current * Math.exp(-pixels * .0018)));
     if (Math.abs(width - current) < .5) return;
-    setSupplyHover(null);
+    setBoardHover(null);
     zoomAround(event.clientX, event.clientY, () => {
       board.dataset.zoom = 'custom';
       board.style.width = `${width}px`;
