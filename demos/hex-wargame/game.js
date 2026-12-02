@@ -214,14 +214,16 @@
       summary.textContent = `${names[game.turn]} · ${supplyNetworks[game.turn].depots.length} 个可用补给点`;
       return;
     }
-    const path = rules.supplyPath(supplyNetworks[unit.side], hoveredCell);
+    const network = supplyNetworks[unit.side];
+    const path = rules.supplyPath(network, hoveredCell);
     if (!path.length) {
       summary.textContent = `${hoveredCell} · 无可用补给线路`;
       return;
     }
     supplySource = path.at(-1);
     hexButtons.get(supplySource)?.classList.add('supply-source');
-    summary.textContent = path.length === 1 ? `${hoveredCell} · 本格补给点` : `${hoveredCell} → ${supplySource} 补给点`;
+    const routeInfo = network.road.has(hoveredCell) ? '道路' : `${network.fieldCost.get(hoveredCell)}/${network.radius} 点`;
+    summary.textContent = path.length === 1 ? `${hoveredCell} · 本格补给点` : `${hoveredCell} → ${supplySource} 补给点 · ${routeInfo}`;
     const { cellMap } = game.scenario;
     for (let i = 1; i < path.length; i++) {
       const line = lineBetween(cellMap.get(path[i - 1]), cellMap.get(path[i]), 'trace-segment');

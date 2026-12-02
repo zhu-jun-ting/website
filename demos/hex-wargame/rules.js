@@ -85,21 +85,23 @@
     }
 
     const radius = 3;
-    const field = new Map(depots.map(id => [id, 0]));
+    const fieldCost = new Map(depots.map(id => [id, 0]));
     const fieldParent = new Map(depots.map(id => [id, null]));
-    const queue = depots.map(id => [id, 0]);
+    const queue = [...fieldCost];
     for (const [from, cost] of queue) {
-      if (field.get(from) !== cost) continue;
+      if (fieldCost.get(from) !== cost) continue;
+      // Expand from the depot, but charge for entering each hex on the way back to it.
+      const step = cost === 0 ? 1 : terrain[game.scenario.cellMap.get(from).kind].cost;
       for (const to of neighbors(game, from)) {
         if (!canTrace(from, to)) continue;
-        const next = cost + entryCost(game, from, to);
-        if (next > radius || next >= (field.get(to) ?? Infinity)) continue;
-        field.set(to, next);
+        const next = cost + step;
+        if (next > radius || next >= (fieldCost.get(to) ?? Infinity)) continue;
+        fieldCost.set(to, next);
         fieldParent.set(to, from);
         queue.push([to, next]);
       }
     }
-    return { depots, road, edges, roadParent, fieldParent, supplied: new Set([...road, ...field.keys()]) };
+    return { depots, road, edges, roadParent, fieldParent, fieldCost, radius, supplied: new Set([...road, ...fieldCost.keys()]) };
   }
 
   function supplyPath(network, position) {
