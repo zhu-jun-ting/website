@@ -2,7 +2,7 @@
   'use strict';
 
   const rules = window.HexRules;
-  const { names, terrain, types } = rules;
+  const { names, terrain } = rules;
   const $ = id => document.getElementById(id);
   const board = $('board');
   const mapArea = $('map-area');
@@ -154,7 +154,7 @@
 
   function unitDesignation(unit) {
     const division = unit.division ? `<strong>第${unit.division}师</strong>` : '';
-    const subdivision = unit.size === '师' ? '' : `<span class="unit-number">${unit.number}</span>`;
+    const subdivision = unit.size === '师' ? '' : `<span class="unit-number">${unit.number}${unit.size}</span>`;
     return `<span class="unit-designation">${division}${subdivision}</span>`;
   }
 
@@ -163,11 +163,8 @@
     const movement = game.phase === 'move' && game.turn === unit.side ? unit.remainingMovement : unit.movement;
     return `<span class="counter ${unit.side}${unit.disrupted ? ' disrupted' : ''}${unit.steps === 1 ? ' reduced' : ''}${active ? ' active' : ''}">
       ${unitDesignation(unit)}
-      <span class="unit-emblem">
-        <span class="echelon">${echelon[unit.size]}</span>
-        <img class="unit-icon" src="symbols/${unit.type}.svg" alt="" draggable="false">
-      </span>
-      <span class="unit-branch">${types[unit.type].name}</span>
+      <span class="echelon">${echelon[unit.size]}</span>
+      <img class="unit-icon" src="symbols/${unit.type}.svg" alt="" draggable="false">
       <span class="statline"><b>${rules.attackValue(unit)}</b><b>${rules.defenseValue(unit)}</b><b>${movement}</b></span>
       <span class="status-stack">${statusMarkup(unit)}</span>
       ${supplied ? '' : `<span class="shortage-badge" title="断供 ${unit.outOfSupplyTurns} 回合">${unit.outOfSupplyTurns}</span>`}
