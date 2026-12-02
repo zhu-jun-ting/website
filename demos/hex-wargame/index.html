@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>界线 · 六角格兵棋</title>
-  <link rel="stylesheet" href="style.css?v=5">
-  <script src="scenarios.js?v=3" defer></script>
-  <script src="rules.js?v=3" defer></script>
-  <script src="game.js?v=5" defer></script>
+  <link rel="stylesheet" href="style.css?v=6">
+  <script src="scenarios.js?v=4" defer></script>
+  <script src="rules.js?v=4" defer></script>
+  <script src="game.js?v=6" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -71,6 +71,7 @@
       <details class="help">
         <summary>规则速览</summary>
         <ul>
+          <li>算子顶部粗体是师级番号，其下细体是下级番号和兵种。编制符号为 II 营、III 团、X 旅、XX 师、XXX 军。</li>
           <li>算子下方从左到右是攻、防、移。每方先移动，再战斗。平地、森林、山地分别耗 1、2、3 点，过河额外耗 1 点，桥梁免除过河移动费用。进入敌方控制区须停下，从区内起步时第一步须离开。</li>
           <li>战斗阶段可以合击一枚相邻敌方算子。每枚算子最多参战一次。本回合未移动的正常算子可以原地挖壕，挖壕会消耗本回合的进攻机会。壕内防御翻倍，攻击减半取整，离格时失去堑壕。</li>
           <li>森林防御 +1，山地和堑壕使防御翻倍。所有参战算子都跨河时，守方也获得翻倍防御。防御修正取最高项。桥梁依然按跨河结算战斗。</li>

@@ -15,7 +15,7 @@
   let showSupply = false;
   let rolling = null;
   let resultCell = null;
-  const echelon = { 团: 'REGT', 旅: 'BDE', 师: 'DIV' };
+  const echelon = { 营: 'II', 团: 'III', 旅: 'X', 师: 'XX', 军: 'XXX' };
 
   const statusIcons = { entrenched: ['▰', '堑壕'], disrupted: ['ϟ', '混乱'], acted: ['✓', '已行动'],
     moved: ['➜', '已移动'], defended: ['⊘', '已被攻击'] };
@@ -110,10 +110,17 @@
     return unitStatuses(unit).map(([icon, label]) => `<span class="status-symbol" role="img" aria-label="${label}" title="${label}">${icon}</span>`).join('');
   }
 
+  function unitDesignation(unit) {
+    const division = unit.division ? `<strong>第${unit.division}师 <span class="echelon">${echelon.师}</span></strong>` : '';
+    const subdivision = unit.size === '师' ? '' : `<span class="unit-number">${unit.number} <span class="echelon">${echelon[unit.size]}</span></span>`;
+    return `<span class="unit-designation">${division}
+      <span class="unit-subdivision">${subdivision}<span>${types[unit.type].name}</span></span></span>`;
+  }
+
   function counter(unit, supplied) {
     const active = attackIds.includes(unit.id) || (game.pending?.advance && game.pending.participants.includes(unit.id));
     return `<span class="counter ${unit.side}${unit.disrupted ? ' disrupted' : ''}${unit.steps === 1 ? ' reduced' : ''}${active ? ' active' : ''}">
-      <span class="unit-designation">${unit.number}${echelon[unit.size]} ${types[unit.type].abbr}</span>
+      ${unitDesignation(unit)}
       <img class="unit-icon" src="symbols/${unit.type}.svg" alt="" draggable="false">
       <span class="statline"><b>${rules.attackValue(unit)}</b><b>${rules.defenseValue(unit)}</b><b>${unit.movement}</b></span>
       <span class="status-stack">${statusMarkup(unit)}</span>
@@ -143,7 +150,8 @@
       const supplied = unit && supply[unit.side].supplied.has(cell.id);
       const description = [cell.id, terrain[cell.kind].name, cell.objective, cell.exit && '西侧突破口',
         cell.depot && `${names[cell.depot]}补给点${supply[cell.depot].depots.includes(cell.id) ? '' : '（受阻）'}`,
-        unit && rules.unitName(unit), ...(unit ? unitStatuses(unit).map(([, label]) => label) : []),
+        unit && rules.unitName(unit), unit?.division && unit.size !== '师' && `隶属第${unit.division}师`,
+        ...(unit ? unitStatuses(unit).map(([, label]) => label) : []),
         unit && (unit.steps === 1 ? '减员' : '满员'), unit && (supplied ? '有补给' : `断供 ${unit.outOfSupplyTurns} 回合`),
         move && `可移动 (${route.cost} 点)`, retreat && '可撤退',
       ].filter(Boolean).join('，');
@@ -165,6 +173,7 @@
     const supplied = rules.supplyNetwork(game, unit.side).supplied.has(unit.position);
     return `<div class="unit-details"><strong>${rules.unitName(unit)} · ${unit.position}</strong>
       <span class="detail-status">${statusMarkup(unit)}</span>
+      ${unit.division && unit.size !== '师' ? `<p class="detail-values">隶属第${unit.division}师</p>` : ''}
       <p class="detail-values">攻击 <strong>${rules.attackValue(unit)}</strong>　防御 <strong>${rules.defenseValue(unit)}</strong>　移动 <strong>${unit.movement}</strong></p>
       <p class="detail-values">${unit.steps === 2 ? '满员' : '减员'} · ${supplied ? '有补给' : `断供 ${unit.outOfSupplyTurns} 回合`}</p></div>`;
   }

@@ -8,9 +8,13 @@
     blocked: { name: '峭壁', cost: Infinity },
   };
   const types = {
-    infantry: { name: '步兵', abbr: 'IN', attack: 3, defense: 3, movement: 2 },
-    mobile: { name: '摩托化', abbr: 'MOT', attack: 5, defense: 2, movement: 3 },
-    armor: { name: '装甲', abbr: 'AR' },
+    infantry: { name: '步兵', attack: 3, defense: 3, movement: 2 },
+    mobile: { name: '摩托化', attack: 5, defense: 2, movement: 3 },
+    armor: { name: '装甲' },
+  };
+  const divisions = {
+    red: { infantry: 1, mobile: 2, armor: 2 },
+    blue: { infantry: 4, mobile: 6, armor: 6 },
   };
   const edgeKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
   const distance = (a, b) => {
@@ -113,7 +117,7 @@
     }),
   };
 
-  const data = { terrain, types, scenarios, edgeKey };
+  const data = { terrain, types, divisions, scenarios, edgeKey };
   if (typeof module === 'object') module.exports = data;
   else root.HexScenarios = data;
 })(globalThis);

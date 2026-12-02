@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
 
-  const { terrain, types, scenarios, edgeKey } = typeof module === 'object'
+  const { terrain, types, divisions, scenarios, edgeKey } = typeof module === 'object'
     ? require('./scenarios.js') : root.HexScenarios;
   const effects = {
     AE: '攻方全灭', AR: '攻方各退 1 格', DR1: '守方退 1 格并混乱',
@@ -29,6 +29,7 @@
       destroyed: [],
       units: scenario.setup.map(([side, type, position, number, size, attack, defense, movement]) => ({
         id: `${side}-${type}-${number}`, side, type, position, number, size,
+        division: size === '师' ? number : divisions[side][type],
         attack: attack ?? types[type].attack, defense: defense ?? types[type].defense,
         movement: movement ?? types[type].movement, moved: false, acted: false,
         entrenched: false, disrupted: false, defended: false, steps: 2, outOfSupplyTurns: 0,
