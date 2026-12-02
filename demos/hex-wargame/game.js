@@ -2,10 +2,12 @@
   'use strict';
 
   const rules = window.HexRules;
-  const { names, terrain, effects } = rules;
+  const { names, terrain, types, effects } = rules;
   const $ = id => document.getElementById(id);
   const board = $('board');
   const controls = $('controls');
+  const combatPopover = $('combat-popover');
+  const popoverBody = $('popover-body');
   let game = rules.newGame();
   let selected = null;
   let targetId = null;
@@ -85,8 +87,8 @@
   function counter(unit) {
     const active = attackIds.includes(unit.id) || (game.pending?.advance && game.pending.participants.includes(unit.id));
     return `<span class="counter ${unit.side}${unit.disrupted ? ' disrupted' : ''}${active ? ' active' : ''}">
-      <span class="unit-designation">${rules.designation(unit)}</span>
-      <span class="unit-icon ${unit.type}" aria-hidden="true"></span>
+      <span class="unit-designation"><b>${unit.number}${unit.size}</b><span>${types[unit.type].name}</span></span>
+      <img class="unit-icon" src="symbols/${unit.type}.svg" alt="" draggable="false">
       <span class="statline"><b>${rules.attackValue(unit)}</b><b>${rules.defenseValue(unit)}</b><b>${unit.movement}</b></span>
       <span class="status-stack">${statusMarkup(unit)}</span>
     </span>`;
@@ -148,7 +150,8 @@
     const oddsNote = attackers.length ? `攻 ${contributions} = ${attack} · 守方防 ${target.defense} → ${defense}
       ${modifiers.length ? `（${modifiers.join('、')}${modifiers.length > 1 ? '，取最高防御' : ''}）` : ''}
       ${columnName ? '' : '。低于 1:2，无法进攻。'}` : '至少选择一枚参战算子。';
-    return `<p class="action-target">目标 ${target.position} · ${rules.unitName(target)} <span class="detail-status">${statusMarkup(target)}</span></p>
+    return `<div class="popover-header"><p class="action-target">${target.position} · ${rules.unitName(target)} <span class="detail-status">${statusMarkup(target)}</span></p>
+      <button id="close-preview" class="popover-close" type="button" aria-label="关闭进攻预览">×</button></div>
       <div class="attack-list" role="group" aria-label="参战算子">${list || (target.defended && game.scenarioId === 'crossing'
         ? '<p class="hint">这个算子在本阶段已被攻击。</p>' : '<p class="hint">当前没有可参战的相邻算子。</p>')}</div>
       <section aria-label="掷骰前预览" aria-live="polite">
@@ -158,6 +161,53 @@
         ${outcomes ? `<ol class="outcomes" aria-label="每个骰点的结果">${outcomes}</ol>` : ''}
       </section>
       <button id="roll" class="button primary wide" type="button" ${columnName ? '' : 'disabled'}>掷骰并结算</button>`;
+  }
+
+  function placeCombatPreview() {
+    if (combatPopover.hidden) return;
+    const target = rules.unitById(game, targetId);
+    const marker = target && hexButtons.get(target.position)?.querySelector('.counter');
+    if (!marker) return;
+    const box = marker.getBoundingClientRect();
+    const view = $('map-area').getBoundingClientRect();
+    const centerX = box.left + box.width / 2;
+    const centerY = box.top + box.height / 2;
+    const edge = 8;
+    const gap = 9;
+    const usableTop = Math.max(0, view.top);
+    const usableBottom = Math.min(window.innerHeight, view.bottom);
+    const offscreen = centerX < Math.max(0, view.left) || centerX > Math.min(window.innerWidth, view.right) ||
+      centerY < usableTop || centerY > usableBottom;
+    combatPopover.toggleAttribute('data-offscreen', offscreen);
+    if (offscreen) return;
+
+    const spaceAbove = box.top - edge;
+    const spaceBelow = window.innerHeight - box.bottom - edge;
+    const below = spaceAbove < popoverBody.scrollHeight + gap + 2 && spaceBelow > spaceAbove;
+    combatPopover.style.setProperty('--popover-height', `${Math.max(72, (below ? spaceBelow : spaceAbove) - gap - 2)}px`);
+    const { width, height } = combatPopover.getBoundingClientRect();
+    const left = Math.min(Math.max(edge, centerX - width / 2), window.innerWidth - width - edge);
+    const proposedTop = below ? box.bottom + gap : box.top - height - gap;
+    const top = Math.min(Math.max(edge, proposedTop), window.innerHeight - height - edge);
+    combatPopover.style.left = `${left}px`;
+    combatPopover.style.top = `${top}px`;
+    combatPopover.style.setProperty('--anchor-x', `${Math.min(Math.max(centerX - left, 13), width - 13)}px`);
+    combatPopover.toggleAttribute('data-below', below);
+  }
+
+  function renderCombatPreview() {
+    const target = rules.unitById(game, targetId);
+    if (!target || game.pending || game.winner) {
+      combatPopover.hidden = true;
+      return;
+    }
+    const focusedId = combatPopover.contains(document.activeElement) ? document.activeElement.id : null;
+    const scroll = popoverBody.scrollTop;
+    popoverBody.innerHTML = attackControls(target);
+    combatPopover.hidden = false;
+    popoverBody.scrollTop = scroll;
+    placeCombatPreview();
+    if (focusedId) $(focusedId)?.focus({ preventScroll: true });
   }
 
   function renderControls(retreatAction) {
@@ -190,9 +240,8 @@
       hint = unit ? '点亮起的格子移动，圆点数字是花费的移动力。' : '点己方算子，查看它能移动到哪里。';
       if (unit) markup = unitDetails(unit);
     } else if (target) {
-      title = '进攻预览';
-      hint = '勾选参战算子，查看合计攻防比和每个骰点的战果。';
-      markup = attackControls(target);
+      title = '战斗阶段';
+      hint = '';
     } else {
       title = '选择攻击目标';
       hint = '点敌方算子发起合击，或点己方未移动的算子挖壕。';
@@ -225,6 +274,7 @@
       <span ${game.phase === 'combat' ? 'aria-current="step"' : ''}>战斗</span>`;
     renderBoard(retreatAction);
     renderControls(retreatAction);
+    renderCombatPreview();
     $('log').replaceChildren(...game.log.slice().reverse().map(message => {
       const li = document.createElement('li');
       li.textContent = message;
@@ -255,15 +305,22 @@
     render();
   });
 
-  controls.addEventListener('change', event => {
+  combatPopover.addEventListener('change', event => {
     if (!event.target.dataset.attacker) return;
     toggleAttacker(event.target.dataset.attacker);
     render();
   });
 
-  controls.addEventListener('click', event => {
+  function controlClick(event) {
     const button = event.target.closest('button');
     if (!button || button.disabled) return;
+    const target = rules.unitById(game, targetId);
+    if (button.id === 'close-preview') {
+      resetSelection();
+      render();
+      if (target) hexButtons.get(target.position)?.focus({ preventScroll: true });
+      return;
+    }
     if (button.id === 'dig') rules.dig(game, selected);
     else if (button.id === 'roll') {
       if (!rules.rollBattle(game, targetId, attackIds, 1 + Math.floor(Math.random() * 6))) return;
@@ -272,6 +329,14 @@
     else if (button.dataset.advance) rules.advance(game, button.dataset.advance);
     else return;
     render();
+  }
+
+  controls.addEventListener('click', controlClick);
+  combatPopover.addEventListener('click', controlClick);
+  window.addEventListener('resize', placeCombatPreview);
+  window.addEventListener('scroll', placeCombatPreview, { capture: true, passive: true });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !combatPopover.hidden) $('close-preview')?.click();
   });
 
   $('next').addEventListener('click', () => {

@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>界线 · 六角格兵棋</title>
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=4">
   <script src="scenarios.js?v=2" defer></script>
   <script src="rules.js?v=2" defer></script>
-  <script src="game.js?v=2" defer></script>
+  <script src="game.js?v=4" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -75,6 +75,9 @@
       </details>
     </aside>
   </main>
+  <section id="combat-popover" class="combat-popover" aria-label="进攻预览" hidden>
+    <div class="popover-body" id="popover-body"></div>
+  </section>
   <noscript>请启用 JavaScript 后试玩。</noscript>
 </body>
 </html>
